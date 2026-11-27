@@ -4024,6 +4024,33 @@ describe("文件监听（design-file-watcher）", () => {
     })
   })
 
+  it("图片内容真变化：图片视图记忆作废（非激活期间重拉完成，切回不复活陈旧缩放，design-image-preview §2.6）", async () => {
+    fileTab(ROOT + "/a.png")
+    store.setImageViewState(ROOT + "/a.png", { scale: 3, left: 120, top: 80 })
+    clientRef().readFileContent = vi.fn(async () => ({
+      type: "binary" as const,
+      content: "WFla",
+      encoding: "base64" as const,
+      mimeType: "image/png",
+    }))
+    watcherEvent(ROOT, ROOT + "/a.png", "change")
+    await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toBeNull()
+
+    // 重拉同值（内容未变）：条目保留
+    store.setImageViewState(ROOT + "/a.png", { scale: 2, left: 10, top: 20 })
+    watcherEvent(ROOT, ROOT + "/a.png", "change")
+    await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toEqual({ scale: 2, left: 10, top: 20 })
+
+    // error 条目恢复（error → 内容落地）：可能换图，一并作废
+    store.fileContents.set(ROOT + "/a.png", { content: "", error: "HTTP 500" })
+    store.setImageViewState(ROOT + "/a.png", { scale: 4, left: 0, top: 0 })
+    watcherEvent(ROOT, ROOT + "/a.png", "change")
+    await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toBeNull()
+  })
+
   it("去抖窗口内多次事件合并为一次重拉", async () => {
     fileTab(ROOT + "/a.ts")
     const readFileContent = vi.fn(async () => fc("v2"))
@@ -5581,6 +5608,56 @@ describe("Tab 状态记忆（design-tab-state-memory）", () => {
     expect(store.tocStateFor(ROOT + "/a.md")).toBeNull()
   })
 
+  it("图片视图状态（design-image-preview §2.6）：写读往返；关文件 Tab 清条目（重开回默认）", () => {
+    store.setImageViewState(ROOT + "/a.png", { scale: 2.5, left: 120, top: 80 })
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toEqual({ scale: 2.5, left: 120, top: 80 })
+    // 回落适应窗口：条目更新不残留缩放
+    store.setImageViewState(ROOT + "/a.png", { scale: null, left: 0, top: 0 })
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toEqual({ scale: null, left: 0, top: 0 })
+
+    store.tabs.push({
+      kind: "file",
+      key: `file:${ROOT}/a.png`,
+      projectId: "proj1",
+      title: "a.png",
+      directory: ROOT,
+    })
+    store.closeTab(`file:${ROOT}/a.png`)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toBeNull()
+  })
+
+  it("图片内容真变化经激活重拉落地：图片视图记忆作废（design-image-preview §2.6）", async () => {
+    // error 恢复经激活重拉（watch 不可用/未武装场景，恢复重拉只在挂载时发生）：
+    // ImagePreview 全新挂载使 prevSrc 守卫失效，须在 doLoadFileContent 落地单点清
+    // （review 二轮；条件与 doFileReload 挂点相同）
+    store.fileContents.set(ROOT + "/a.png", { content: "", error: "HTTP 500" })
+    store.setImageViewState(ROOT + "/a.png", { scale: 3, left: 120, top: 80 })
+    const clientRef = () => (store as unknown as { client: Record<string, unknown> }).client
+    clientRef().readFileContent = vi.fn(async () => ({
+      type: "binary" as const,
+      content: "WFla",
+      encoding: "base64" as const,
+      mimeType: "image/png",
+    }))
+    await store.loadFileContent(ROOT + "/a.png", ROOT)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toBeNull()
+
+    // 重拉同值（error 瞬时失败后同图恢复）：条目保留
+    store.setImageViewState(ROOT + "/a.png", { scale: 2, left: 10, top: 20 })
+    await store.loadFileContent(ROOT + "/a.png", ROOT)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toEqual({ scale: 2, left: 10, top: 20 })
+
+    // 有效内容重拉为不同内容：条目作废
+    clientRef().readFileContent = vi.fn(async () => ({
+      type: "binary" as const,
+      content: "QUJD",
+      encoding: "base64" as const,
+      mimeType: "image/png",
+    }))
+    await store.loadFileContent(ROOT + "/a.png", ROOT)
+    expect(store.imageViewStateFor(ROOT + "/a.png")).toBeNull()
+  })
+
   it("消息流滚动位置：写读往返；关 chat Tab 与删会话清条目", async () => {
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     store.sessionsByProject.set("proj1", sessionsOf(s1))
@@ -5658,9 +5735,11 @@ describe("Tab 状态记忆（design-tab-state-memory）", () => {
     expect((store as unknown as { scopeActiveKeys: Map<string, string | null> }).scopeActiveKeys.has(ROOT)).toBe(false)
 
     store.setFileViewState(WT1 + "/b.md", { mode: "preview", top: 8 })
+    store.setImageViewState(WT1 + "/b.png", { scale: 3, left: 10, top: 20 })
     store.setChatScroll("s2", { top: 50, headId: "h2" })
     await store.disconnect()
     expect(store.fileViewStateFor(WT1 + "/b.md")).toBeNull()
+    expect(store.imageViewStateFor(WT1 + "/b.png")).toBeNull()
     expect(store.chatScrollFor("s2")).toBeNull()
   })
 })

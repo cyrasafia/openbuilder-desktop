@@ -4614,15 +4614,22 @@ export function clampImageScale(scale: number): number {
  *（光标锚定）↔ 按住拖动平移 ↔ 点击快捷切换 适应/1:1。解码失败（img error 事件）
  * 落错误文案，内容重拉（src 变化）重置全部状态。不用 key 重置：src 是兆字节级
  * data URL，不宜作 React key。
+ * 缩放与平移按路径记忆（design-image-preview §2.6）：切 Tab 重挂载恢复
+ *（挂载初始化 scale + nat 落地后一次性应用偏移）；内容更换（src 变化）重置并
+ * 清记忆——陈旧缩放不得跨内容复活。
  */
-function ImagePreview({ src, title, zoomLabel, failedText }: {
+function ImagePreview({ path, src, title, zoomLabel, failedText }: {
+  path: string
   src: string
   title: string
   zoomLabel: string
   failedText: string
 }) {
-  // scale: null = 适应窗口（CSS max 约束）；数值 = 相对原始尺寸的缩放系数
-  const [scale, setScale] = useState<number | null>(null)
+  const store = useStore()
+  // scale: null = 适应窗口（CSS max 约束）；数值 = 相对原始尺寸的缩放系数。
+  // 切 Tab 重挂载从 store 恢复（design-image-preview §2.6）
+  const savedView = store.imageViewStateFor(path)
+  const [scale, setScale] = useState<number | null>(savedView?.scale ?? null)
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -4630,6 +4637,12 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
   const imgRef = useRef<HTMLImageElement | null>(null)
   const scaleRef = useRef<number | null>(null)
   scaleRef.current = scale
+  // 切 Tab 重挂载的平移恢复：nat 落地（显式尺寸已布局）后一次性应用；适应窗口
+  //（scale=null）无溢出，偏移恒 0 不恢复。消费后置 null（StrictMode 双跑/重复
+  // 触发不再重灌）
+  const pendingRestore = useRef<{ left: number; top: number } | null>(
+    savedView && savedView.scale != null ? { left: savedView.left, top: savedView.top } : null,
+  )
   // 光标锚点：新尺寸落地后（[scale] layout effect）按实测位置换算滚动；
   // 点击切换则落地后滚动居中（新内容尺寸布局后才可算）
   const pendingAnchor = useRef<{
@@ -4643,7 +4656,24 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
   const didDrag = useRef(false)
   const dragStart = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
 
+  // 视图状态捕获（design-image-preview §2.6）：缩放 + 偏移成对写 store（不 emit）。
+  // onScroll 覆盖拖动平移；layout effect 覆盖滚轮锚定/点击居中/挂载恢复
+  //（无溢出时不产生 scroll 事件，须显式记）
+  const captureViewState = useCallback(() => {
+    const c = containerRef.current
+    if (!c) return
+    store.setImageViewState(path, {
+      scale: scaleRef.current,
+      left: c.scrollLeft,
+      top: c.scrollTop,
+    })
+  }, [store, path])
+
+  const prevSrc = useRef(src)
   useEffect(() => {
+    // 仅 src 真变化时重置（挂载首跑不得清掉恢复的缩放态）
+    if (prevSrc.current === src) return
+    prevSrc.current = src
     setFailed(false)
     setScale(null)
     setNat(null)
@@ -4652,7 +4682,10 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
     dragStart.current = null
     pendingAnchor.current = null
     pendingCenter.current = false
-  }, [src])
+    // 内容更换 = 新图：记忆条目一并回默认（陈旧缩放不得跨内容复活）
+    pendingRestore.current = null
+    store.setImageViewState(path, { scale: null, left: 0, top: 0 })
+  }, [src, path, store])
 
   // 滚轮监听须原生注册且 passive: false——React 根监听器对 wheel 是 passive，
   // preventDefault 无效，容器会跟着滚。
@@ -4715,11 +4748,14 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
     }
   })
 
-  // 新尺寸落地后应用滚动：滚轮锚定优先，其次点击切换居中。
+  // 新尺寸落地后应用滚动：滚轮锚定优先，其次点击切换居中，再次切 Tab 挂载的
+  // 平移恢复（design-image-preview §2.6）。
   // useLayoutEffect（绘制前）：避免每个滚轮刻先以旧滚动位置绘制一帧再跳变。
   // deps 带 nat 且以 nat 为消费门槛：竞态下首个滚轮刻 scale 先落、nat 未落，
   // 该帧还是适应窗口布局（无滚动余地）——此时不消费锚点，等 nat 落地重跑再对
-  // 真实放大布局换算，否则首刻锚定失效（光标下的点跑到左上角）
+  // 真实放大布局换算，否则首刻锚定失效（光标下的点跑到左上角）。
+  // 末尾统一捕获视图状态：滚轮/点击缩放在无溢出时不产生 scroll 事件，
+  // 依赖 onScroll 会漏记缩放态
   useLayoutEffect(() => {
     const c = containerRef.current
     const img = imgRef.current
@@ -4735,15 +4771,23 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
         imgRect.left - cRect.left + c.scrollLeft + p.fx * imgRect.width - (p.clientX - cRect.left)
       c.scrollTop =
         imgRect.top - cRect.top + c.scrollTop + p.fy * imgRect.height - (p.clientY - cRect.top)
-      return
-    }
-    if (pendingCenter.current) {
+    } else if (pendingCenter.current) {
       if (!nat) return
       pendingCenter.current = false
       c.scrollLeft = Math.max(0, (c.scrollWidth - c.clientWidth) / 2)
       c.scrollTop = Math.max(0, (c.scrollHeight - c.clientHeight) / 2)
+    } else {
+      const pr = pendingRestore.current
+      if (pr) {
+        // 恢复同以 nat 为门槛：nat 未落时还是适应窗口布局，设值会被 clamp 为 0
+        if (!nat) return
+        pendingRestore.current = null
+        c.scrollLeft = pr.left
+        c.scrollTop = pr.top
+      }
     }
-  }, [scale, nat])
+    captureViewState()
+  }, [scale, nat, captureViewState])
 
   if (failed)
     return (
@@ -4772,6 +4816,7 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
     <div
       className="file-view image-view"
       ref={attachContainer}
+      onScroll={captureViewState}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         const c = containerRef.current
@@ -4853,7 +4898,8 @@ function ImagePreview({ src, title, zoomLabel, failedText }: {
  * 文件 Tab 视图。所有分支统一骨架（design-file-view-actions §2.1）：常驻操作条
  * （open / open with 入口，与文件树右键菜单动作同源）+ 内容层；markdown 另有
  * TOC 钮（左）与预览/源码分段（右）。图片（design-image-preview）：img data URL
- * 渲染 + 点击缩放。预览文件（design-markdown-preview）：`.md`/`.markdown` 渲染
+ * 渲染 + 点击缩放，缩放与平移按路径跨切换记忆（§2.6）。预览文件（design-markdown-preview）：
+ * `.md`/`.markdown` 渲染
  * markdown（内容区动态宽度 [600, 800] 居中，TOC 悬浮窗挂内容区左侧）；
  * 模式/滚动/TOC 状态挂载时从 store 按路径恢复（切走保存、切回恢复，
  * design-tab-state-memory §2.2/§2.4），仅换文件（key 隔离重挂载无条目）回默认。
@@ -5119,6 +5165,7 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
     // ImagePreview 自持滚动容器（滚轮锚定/拖动平移都要操作其 scroll 位置）
     content = (
       <ImagePreview
+        path={absolutePath}
         src={imageSrc}
         title={absolutePath.split("/").pop() ?? absolutePath}
         zoomLabel={t.imageZoomToggle}

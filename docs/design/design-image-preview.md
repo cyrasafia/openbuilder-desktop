@@ -58,12 +58,23 @@
 - **缩放渲染不用 `transform`**：transform 不参与布局，滚动容器拿不到放大后的滚动范围；改用显式 `width = naturalWidth × scale`（height auto）。原始尺寸取自 `img` 的 `onLoad`（`naturalWidth/Height`；为 0 不落地，防解码异常）。
 - **光标锚定与居中的滚动设置放在 `useLayoutEffect`**（绘制前，避免每个滚轮刻以旧滚动位置闪一帧）：state 更新异步，滚轮回调里拿不到新布局的尺寸。**锚点按「光标在图内的分数位置 + 光标视口坐标」记录，新尺寸落地后按 img 实测位置换算 `scrollLeft/Top`**（2026-08-25 修订，评审实测修复）：不能按新旧比例匀缩「内容坐标」——滚动内容 = 按钮 padding box，恒定 16px padding 不参与缩放，匀缩假设每刻漂移 `16(ratio-1)` 且复利累积（10 刻漂移约 100px）；`margin:auto` 居中偏移在「居中→溢出」过渡的一次性跳变同样只有实测能吸收。点击切换则落地后滚动居中（`(scrollWidth - clientWidth)/2`）。
 - **滚轮监听必须原生 `passive: false`**：React 根监听器对 wheel 是 passive，`preventDefault` 无效，容器会跟着滚。**挂载走回调 ref 而非 `useEffect`**（2026-08-25 修订）：注册/清理与节点生命周期绑定。初次打开经过 加载态→预览体 分支切换，容器节点由不同渲染路径先后产出；`useEffect([failed])` 一次性读 ref 挂载与节点生命周期脱钩——实测初次打开滚轮落回默认滚动、重开（缓存命中直挂）才恢复缩放，即监听未落在当前可见节点。回调 ref 节点挂载即注册、卸载即清理，任何分支切换/节点更换都自动跟随。
-- 缩放态/比例为组件局部 state（随 Tab key 隔离，不持久化，同 md/html 模式 state）。
+- 缩放态/比例~~为组件局部 state（随 Tab key 隔离，不持久化，同 md/html 模式 state）~~（**2026-11-27 修订**：按路径跨 Tab 切换记忆，见 §2.6——原「不持久化」在切 Tab 场景丢失用户已调好的缩放/平移，与 design-tab-state-memory §2.2 文件视图模式/滚动记忆的诉求同类）。
 - 不做缩放百分比指示器：浏览语义，数值反馈是增量收益。
 
 ### 2.5 非图片二进制占位
 
 `binary === true` 且不走图片分支（`.zip`/`.woff2`/`.bin` 等）：占位提示 `binaryUnsupported`（中性样式，非错误红——文件存在，只是不预览）。替代现状的 base64 文本倾泻。不提供下载/外链打开（移动端同决策「看是目的」；桌面无移动端「导出才能看」的诉求）。
+
+### 2.6 视图状态记忆：切 Tab 保留缩放与平移（2026-11-27 增补）
+
+需求：切 Tab 再切回，已调好的缩放比例与拖动平移位置丢失（组件局部 state 随重挂载重置）。按 [design-tab-state-memory.md](design-tab-state-memory.md) 既有模式（§2.2 fileViewStates / §2.4 tocStates）落图片视图状态记忆。
+
+- **store：`imageViewStates`**（绝对路径 → `{scale, left, top}`；`scale: null` = 适应窗口，数值 = 相对原始尺寸的缩放系数；`left/top` = 滚动容器偏移——拖动平移与滚轮锚定的落点都在这组坐标上）。纯内存、不跨重启、写入不 emit（滚轮/滚动高频，同 §2.2 模式）。
+- **捕获成对**：缩放与偏移一起写。`onScroll` 覆盖拖动平移（平移即容器滚动）；`[scale, nat]` layout effect 末尾显式捕获——滚轮/点击缩放在无溢出时不产生 scroll 事件，只靠 onScroll 会漏记缩放态。
+- **恢复两段门槛**：`scale` 经 `useState` 初始化直读条目；`left/top` 走一次性待恢复标记（`pendingRestore`），与锚定/居中同以 `nat` 落地为门槛——nat 未落时还是适应窗口布局，设值会被 clamp 为 0。恢复值超出当前可滚范围由设值 clamp 兜底（窗口尺寸变化场景）。
+- **挂载首跑不清恢复态**：原 `[src]` 重置 effect 对挂载首跑也会执行，会把初始化恢复的 `scale` 打回适应窗口——改为 `prevSrc` ref 比对，仅 src 真变化时重置。
+- **内容更换 = 新图**：视图重置与记忆作废三挂点——①组件挂载后的 src 变化（激活重拉在组件挂载后落地）：重置视图的同时记忆条目一并回默认；②重拉落地时无组件消费或组件全新挂载，store 单点删条目（内容真变化 `fc.content !== prev.content`，含 error 条目恢复）——**两条重拉管道同条件**：`doFileReload`（监听重拉在 Tab 非激活期间完成，切回挂载直读已是新内容）与 `doLoadFileContent`（error 恢复经激活重拉落地，watch 不可用/未武装场景恢复重拉只在挂载时发生，ImagePreview 全新挂载使 prevSrc 守卫失效）。陈旧缩放不得跨内容复活（否则 agent 改图后切 Tab 往返会以旧缩放呈现新图）。
+- **生命周期清理**（design-tab-state-memory §3 同构）：`closeTab` file 分支清条目（关 Tab = 决断，重开回默认适应窗口——「切换保留、关闭重置」的分界与 fileViewStates 一致）；`teardownConnection` 全清。
 
 ## 3. 不做的事
 
@@ -83,7 +94,7 @@
 |---|---|
 | `src/shared/rest-client.ts` | `readFileContent` 返回 `FileContentData` 完整对象 |
 | `src/shared/api-types.ts` | `FileContentData` 类型 |
-| `src/renderer/src/store/app-store.ts` | `fileContents` 值扩展 `binary?/mimeType?`；`loadFileContent`/`doFileReload` 落地新字段 |
+| `src/renderer/src/store/app-store.ts` | `fileContents` 值扩展 `binary?/mimeType?`；`loadFileContent`/`doFileReload` 落地新字段；`imageViewStates` 记忆表（§2.6，2026-11-27） |
 | `src/renderer/src/components/workspace.tsx` | `isImagePath` + 图片分支（img 渲染 + 缩放切换 + 解码失败态）+ 二进制占位 |
 | `src/renderer/src/i18n/index.ts` | `binaryUnsupported` / `imageZoomToggle` 文案 |
 | `src/renderer/src/styles/app.css` | `.file-view.image-view` / `.image-zoom` |
@@ -94,6 +105,14 @@
 - 打开 `.png`/`.jpg` 等：渲染图片（适应窗口、居中）；点击切 1:1（容器可滚动、滚动居中），再点回落；
 - 滚轮连续缩放（光标锚定、区间 `[0.05, 16]`），适应窗口态滚轮即进入手动缩放；按住拖动平移（>3px 判定，`grabbing` 光标），拖动后的点击不误触切换；
 - 打开 `.svg`：矢量渲染；GIF 自动播放；
+- 滚轮缩放/拖动平移后切走再切回：缩放比例与平移位置恢复（§2.6）；内容更换（重拉为不同图）后回默认适应窗口；关文件 Tab 重开回默认；
 - 打开非图片二进制（`.zip` 等）：占位提示，无 base64 文本；
 - 图片加载/解码失败：错误态文案；文本/代码文件行为不变；
 - `npm run test` / `npm run typecheck` 全绿。
+
+## 6. 修订记录
+
+- **2026-08-25**：初版落地（含当日滚轮/拖动增补与三轮评审修复，详见 §2.3/§2.4 内注）。
+- **2026-11-27**：增补 §2.6 视图状态记忆——切 Tab 保留缩放与平移（修订 §2.4 原「不持久化」决策）；vitest 1616/1616、typecheck 双侧全绿。
+- **2026-11-27 评审修订**：review 指出「内容在 Tab 非激活期间已被监听重拉完成」的路径未堵——切回挂载直读已是新内容，prevSrc 守卫（挂载时 src 即新值）无从触发，新图将以陈旧缩放呈现，恰是本节承诺要防的主流时序。修复 = `doFileReload` 落地时内容真变化（`fc.content !== prev.content`，含 error 恢复）单点删除记忆条目（§2.6 第二挂点）；激活重拉路径不变（组件挂载后 src 变化仍走组件重置）。
+- **2026-11-27 评审二轮修订**：review 二指出 error 恢复经**激活重拉**（`doLoadFileContent`）落地时条目同样不作废——watch 不可用/未武装场景恢复重拉只在挂载时发生，ImagePreview 全新挂载使 prevSrc 守卫失效。修复 = 同条件镜像到 `doLoadFileContent` 落地处（§2.6 挂点②泛化为两条重拉管道）；vitest 1617/1617。

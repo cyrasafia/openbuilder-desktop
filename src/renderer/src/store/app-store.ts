@@ -826,6 +826,13 @@ export class AppStore {
    */
   private tocStates = new Map<string, { visible?: boolean; folded: string[] }>()
   /**
+   * 图片视图状态（design-image-preview §2.6，2026-11-27 增补）：绝对路径 →
+   * {scale 缩放系数（null = 适应窗口）, left/top 滚动容器偏移（拖动平移/滚轮锚定
+   * 的落点）}。切 Tab 重挂载恢复，缩放与平移成对；写入不 emit（滚轮/滚动高频，
+   * 同 fileViewStates 模式）。纯内存、不跨重启；关 Tab 清条目（重开回默认）
+   */
+  private imageViewStates = new Map<string, { scale: number | null; left: number; top: number }>()
+  /**
    * diff 视图状态（design-tab-state-memory §2.5）：diffTabKey(directory) →
    * {foldOpen 全局折叠意图, fileOpens 逐文件开合覆盖表, scrollTop 滚动偏移}。
    * 开合单一事实源 = 默认意图 + 覆盖表（open = 覆盖值 ?? foldOpen），手动展开/
@@ -1347,6 +1354,7 @@ export class AppStore {
     this.chatScrollTops.clear()
     this.focusModes.clear()
     this.tocStates.clear()
+    this.imageViewStates.clear()
     this.diffViewStates.clear()
     this.tabs = []
     this.activeTabKey = null
@@ -7704,6 +7712,13 @@ export class AppStore {
       })
       if (this.client !== client) return rollback()
       this.fileContents.set(absolutePath, fileContentEntry(fc))
+      // 内容真变化 = 新图：图片视图记忆作废（design-image-preview §2.6，同
+      // doFileReload 挂点）。error 恢复经激活重拉落地时（watch 不可用/未武装
+      // 场景恢复重拉只在挂载时发生）ImagePreview 是全新挂载——prevSrc 守卫
+      // 无从触发，须在此单点清；error 期间无渲染，陈旧缩放不知何图所写
+      if (prev && (prev.error || fc.content !== prev.content)) {
+        this.imageViewStates.delete(absolutePath)
+      }
       // 文件 Tab 内容加载成功 → 注册监听（design-file-watcher §7.3）；无 file Tab
       // 的加载（markdown 相对图片）不注册。prev 是 error 条目 = 从失效态恢复 → 重启监听
       const tab = this.tabs.find((t) => t.kind === "file" && t.key === `file:${absolutePath}`)
@@ -7845,6 +7860,7 @@ export class AppStore {
     }
     if (closed.kind === "file") {
       this.fileViewStates.delete(closed.key.slice(5))
+      this.imageViewStates.delete(closed.key.slice(5))
       this.tocStates.delete(closed.key.slice(5))
       // 监听随 Tab 关闭取消（design-file-watcher §7.3，best-effort）；重拉序号一并清
       this.dropFileWatch(closed.key)
@@ -8354,6 +8370,16 @@ export class AppStore {
     this.tocStates.set(path, { visible: cur?.visible, folded })
   }
 
+  /** 图片视图状态读（挂载恢复缩放 + 待恢复平移偏移；无条目 = 默认适应窗口） */
+  imageViewStateFor(path: string): { scale: number | null; left: number; top: number } | null {
+    return this.imageViewStates.get(path) ?? null
+  }
+
+  /** 图片视图状态写：缩放与偏移成对。不 emit（滚轮/滚动高频，见字段注释） */
+  setImageViewState(path: string, state: { scale: number | null; left: number; top: number }) {
+    this.imageViewStates.set(path, state)
+  }
+
   /** diff 视图状态读（无条目 = 缺省全展开 + 顶部） */
   diffViewStateFor(tabKey: string): { foldOpen: boolean; fileOpens: ReadonlyMap<string, boolean>; scrollTop: number } | null {
     return this.diffViewStates.get(tabKey) ?? null
@@ -8583,6 +8609,12 @@ export class AppStore {
       const fc = await client.readFileContent(tab.directory, file)
       if (this.client !== client || !this.tabs.some((t) => t.key === `file:${file}`)) return
       this.fileContents.set(file, fileContentEntry(fc))
+      // 内容真变化 = 新图：图片视图记忆（缩放/平移）作废（design-image-preview
+      // §2.6）。监听重拉可在 Tab 非激活期间完成——切回挂载直读已是新内容，
+      // ImagePreview 的 prevSrc 守卫无从触发（挂载时 src 即新值），须在此单点清；
+      // prev 为 error 条目的恢复同样可能换图（error 期间无渲染，陈旧缩放不知
+      // 何图所写），一并作废
+      if (prev && (prev.error || fc.content !== prev.content)) this.imageViewStates.delete(file)
       // 监听重拉落地 → 序号前进：PDF 等不经 fileContents 渲染的视图据此重载
       // （design-file-watcher §7.5）；顺带补注册（记录缺失/归属目录变了/已满续期
       // 窗口/从失效态恢复）
