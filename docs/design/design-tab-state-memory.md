@@ -106,6 +106,15 @@ private diffViewStates = new Map<string, { foldOpen: boolean; fileOpens: Readonl
 - **FileDiffBlock 无本地开合 state**：`open` 完全派生自 props（覆盖表 ?? foldOpen）——数据刷新（新文件块跟随默认意图）、全局折叠/展开、重挂载恢复均经 props 直达，不存在「本地 state 与全局意图覆盖时序」问题（2026-09-11 修订前的 firstMount/useLayoutEffect 覆盖机制随之删除）
 - **2026-09-11 修订**：原「foldOpen + closedFiles 单侧折叠集合」模型有两个盲区——(1) foldOpen=false 下手动展开的文件无法表达（toggle 无条件写 closedFiles，往返后被全局意图压回折叠）；(2)「全部折叠/展开」不清集合，全部展开后陈旧手动折叠在往返后复活。~~逐文件精确状态复杂度不值~~（原取舍记载）：覆盖表模型反而**更简**（删 FileDiffBlock 本地 state/firstMount/布局效果，状态全部上提父级单一事实源），且两个方向的手动状态均精确跨卸载保留
 
+### 2.6 图片视图状态（2026-11-27 增补，[design-image-preview.md](design-image-preview.md) §2.6）
+
+```ts
+private imageViewStates = new Map<string, { scale: number | null; left: number; top: number }>()  // key = 文件绝对路径
+```
+
+- 图片预览的缩放系数（null = 适应窗口）与滚动容器偏移（拖动平移/滚轮锚定落点），切 Tab 重挂载恢复——`scale` 走 `useState` 初始化直读，偏移走一次性标记且与锚定同以 `nat` 落地为门槛。捕获/恢复/清理细节见 design-image-preview §2.6（捕获成对、src 变化清条目、监听重拉内容真变化单点清、关 Tab 清）
+- 修订 design-image-preview §2.4 原「缩放态不持久化」决策——与 §2.2 文件模式/滚动记忆同类诉求，桌面切 Tab 往返是高频路径
+
 ## 3. 生命周期清理（与草稿同构，防无界增长/跨作用域残留）
 
 **顺序约束（实现实测）**：目录卸载路径对 `scopeActiveKeys` 的清除**必须在关 Tab 循环之后**——被关的是激活 Tab 时，`closeTab` 回退钩子会 `recordScopeActive`，回退链末端无邻可退写 `null` 哨兵；先删会被写回，重开经规则 1.5 误落引导页（与 `tabMemory` 删除的同款顺序约束同源）。
@@ -117,6 +126,7 @@ private diffViewStates = new Map<string, { foldOpen: boolean; fileOpens: Readonl
 | `chatScrollTops[id]` | `closeTab` chat 分支 + `cleanupSessionState`（同草稿挂点）；`teardownConnection` 全清 |
 | `tocStates[path]` | 同 `fileViewStates`（`closeTab` file 分支 + `teardownConnection`） |
 | `diffViewStates[diffTabKey]` | `closeTab` diff 分支（关 Tab 即弃，重开回到缺省全展开 + 顶部）；`teardownConnection` 全清 |
+| `imageViewStates[path]`（2026-11-27 增补） | `closeTab` file 分支（关 Tab 即弃，重开回适应窗口；同 `fileViewStates`）；`teardownConnection` 全清 |
 
 **双行目录边角（已知取舍）**：`closeTab` 激活回退候选按 directory 取样、不区分 projectId——双行目录下项目 X 卸载关 Tab 时，可能把同目录项目 Y 的存活 Tab 键写进 `scopeActiveKeys[X 的目录]`，重开 X 经规则 1.5 激活 Y 的 Tab。行为尚可接受（该 Tab 确实在此目录可见），不引入 projectId 维度（与 §2.1 键选择一致）。
 
@@ -146,6 +156,7 @@ private diffViewStates = new Map<string, { foldOpen: boolean; fileOpens: Readonl
 | 20 | diff 手动折叠甲 → 全部折叠 → 全部展开 → 切走再回 | 全部展开（折叠/展开清覆盖表，陈旧手动折叠不复活） |
 | 21 | 含 mermaid 块的 md 预览滚到图下方 → 切走再切回 N 次 | 每次回到同一位置（图渲染完成即回位；不随往返次数累积下漂，§2.2 2026-09-22 修订） |
 | 22 | chat 上滚阅读含 mermaid 消息下方的历史 → 切走再切回 N 次 | 每次回到同一位置（headId 不拦膨胀值，同关锚定修复；贴底态无条目天然免疫，§2.3 2026-09-22 修订） |
+| 23 | 图片滚轮缩放 + 拖动平移 → 切走再回 | 缩放比例与平移位置恢复（§2.6；内容更换/关 Tab 重开则回默认适应窗口） |
 
 ## 5. 不做的事
 
@@ -193,3 +204,9 @@ review 二轮修订（2026-08-26）：
 - **症状**：markdown 预览（含 mermaid 块的文档，如 agent 工作区 design 文档）切 Tab 往返，每次切回阅读位置向下漂一点、逐次累积
 - **定位**：独立 Chromium 复现件复刻 `.file-view` 滚动层 DOM + FileView 挂载/恢复/捕获时序（挂载即设 scrollTop、onScroll 逐事件写 store、迟内容 200ms 后长高），实证漂移 = scroll anchoring 补偿值被捕获回写所致（每循环 +168px 精确累积；纯文本/缓存图片恒精确，排除亚像素与图片缓存因素）
 - **修复**：`.file-view` 与 `.message-list` 各加 `overflow-anchor: none`（CSS 两行——chat 复审发现消息流共用渲染管道、同样暴露：headId 闸门不拦锚定膨胀值，已并入；图片平移容器即 `.file-view.image-view` 同受覆且受益于自管锚定）；语义锚方案评估后放弃（§2.2 记录理由）；CSS 行为无法在 jsdom 断言，验证靠复现件（修复后 6 循环恒定）+ 既有 vitest 全量回归（预览滚动上报/恢复用例不受影响）
+
+§2.6 图片视图状态增补（2026-11-27）：
+
+- 按 design-image-preview §2.6 落地（本档 §2.6 为索引条目）；vitest 1616/1616、typecheck 双侧全绿——新增 store 级写读/关 Tab 清/拆连接清用例与组件级「缩放+平移落 store / 重挂载成对恢复 / src 变化清记忆」三用例（jsdom scrollLeft/Top 以实例属性桩覆写断言恢复写入）
+- review 修订（同日）：监听重拉在 Tab 非激活期间完成时，切回挂载直读已是新内容、prevSrc 守卫失效——`doFileReload` 落地内容真变化（含 error 恢复）单点删条目，补 store 级三段用例（变化清 / 未变留 / error 恢复清）
+- review 二轮修订（同日）：error 恢复经激活重拉（`doLoadFileContent`）落地同病（watch 不可用场景恢复重拉只在挂载时发生，全新挂载使 prevSrc 守卫失效）——同条件镜像到该落地处，补激活重拉管道三段用例（error 恢复清 / 同值留 / 换内容清）

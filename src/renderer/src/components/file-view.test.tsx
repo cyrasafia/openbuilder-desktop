@@ -115,6 +115,11 @@ function buildStoreStub() {
     setFileViewState: (path: string, state: { mode: "preview" | "source"; top: number }) => {
       fileViewStateStub.set(path, state)
     },
+    // 图片视图状态记忆（design-image-preview §2.6；测试内可预置恢复态）
+    imageViewStateFor: (path: string) => imageViewStateStub.get(path) ?? null,
+    setImageViewState: (path: string, state: { scale: number | null; left: number; top: number }) => {
+      imageViewStateStub.set(path, state)
+    },
     // revealLine 一次性消费桩（真实语义见 app-store consumeFileReveal）
     consumeFileReveal,
     tocStateFor: (path: string) => tocStateStub.get(path) ?? null,
@@ -146,6 +151,8 @@ let fileContentsStub: Map<
 let findRequestersStub = new Map<string, () => void>()
 /** 文件视图状态记忆表（design-tab-state-memory §2.2；测试内可预置恢复态） */
 let fileViewStateStub: Map<string, { mode: "preview" | "source"; top: number }>
+/** 图片视图状态记忆表（design-image-preview §2.6；测试内可预置恢复态） */
+let imageViewStateStub: Map<string, { scale: number | null; left: number; top: number }>
 /** TOC 状态记忆表（design-tab-state-memory §2.4；测试内可预置恢复态） */
 let tocStateStub: Map<string, { visible?: boolean; folded: string[] }>
 
@@ -202,6 +209,7 @@ beforeEach(() => {
   storeListeners = []
   fileContentsStub = new Map()
   fileViewStateStub = new Map()
+  imageViewStateStub = new Map()
   tocStateStub = new Map()
   findRequestersStub = new Map()
   buildStoreStub()
@@ -1170,6 +1178,87 @@ describe("FileView 图片预览（design-image-preview）", () => {
     expect(btn.getAttribute("aria-pressed")).toBe("true")
     fireEvent.click(btn)
     expect(btn.getAttribute("aria-pressed")).toBe("false")
+  })
+
+  /** jsdom scrollLeft/Top 恒 0：实例级覆写为可写桩（拖动平移/恢复断言用） */
+  function stubScroll(el: HTMLElement) {
+    const pos = { left: 0, top: 0 }
+    Object.defineProperty(el, "scrollLeft", {
+      get: () => pos.left,
+      set: (v: number) => {
+        pos.left = v
+      },
+      configurable: true,
+    })
+    Object.defineProperty(el, "scrollTop", {
+      get: () => pos.top,
+      set: (v: number) => {
+        pos.top = v
+      },
+      configurable: true,
+    })
+    return pos
+  }
+
+  it("缩放与平移按路径落 store（design-image-preview §2.6）：滚轮缩放即记，拖动平移经 scroll 事件记", () => {
+    fileContentsStub.set("/repo/a.png", { content: "QUJD", binary: true, mimeType: "image/png" })
+    render(<FileView absolutePath="/repo/a.png" />)
+    const img = document.querySelector(".image-zoom img") as HTMLImageElement
+    mockNaturalSize(img, 800, 600)
+    const container = document.querySelector(".file-view.image-view") as HTMLDivElement
+    const pos = stubScroll(container)
+
+    // 滚轮缩放：无溢出也无 scroll 事件，layout effect 显式捕获 scale
+    fireEvent.wheel(container, { deltaY: -100 })
+    expect(imageViewStateStub.get("/repo/a.png")?.scale).toBeCloseTo(Math.exp(0.2))
+    expect(imageViewStateStub.get("/repo/a.png")?.left).toBe(0)
+
+    // 拖动平移：scrollLeft/Top 变化经 onScroll 捕获（缩放态随条目成对保留）
+    const savedScale = imageViewStateStub.get("/repo/a.png")?.scale
+    fireEvent.pointerDown(container, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(container, { pointerId: 1, clientX: 60, clientY: 70 })
+    fireEvent.scroll(container)
+    expect(imageViewStateStub.get("/repo/a.png")).toEqual({ scale: savedScale, left: 40, top: 30 })
+    expect(pos.left).toBe(40)
+  })
+
+  it("切 Tab 重挂载恢复：缩放与平移偏移成对回来", () => {
+    fileContentsStub.set("/repo/a.png", { content: "QUJD", binary: true, mimeType: "image/png" })
+    imageViewStateStub.set("/repo/a.png", { scale: 2, left: 120, top: 80 })
+    const { unmount } = render(<FileView absolutePath="/repo/a.png" />)
+    unmount() // 模拟切走（卸载）
+    render(<FileView absolutePath="/repo/a.png" />) // 切回（重挂载）
+
+    const btn = document.querySelector(".image-zoom") as HTMLButtonElement
+    const img = document.querySelector(".image-zoom img") as HTMLImageElement
+    // nat 未落地时保持适应窗口渲染（无显式尺寸），恢复以 nat 为门槛
+    expect(btn.className).not.toContain("zoomed")
+    const container = document.querySelector(".file-view.image-view") as HTMLDivElement
+    const pos = stubScroll(container)
+    mockNaturalSize(img, 800, 600) // nat 落地 → 显式尺寸 + 一次性应用偏移
+    expect(btn.className).toContain("zoomed")
+    expect(img.style.width).toBe("1600px")
+    expect(pos.left).toBe(120)
+    expect(pos.top).toBe(80)
+    // 恢复值与条目一致（捕获即回写）
+    expect(imageViewStateStub.get("/repo/a.png")).toEqual({ scale: 2, left: 120, top: 80 })
+  })
+
+  it("内容重拉（src 变化）重置视图并清记忆：陈旧缩放不跨内容复活", () => {
+    fileContentsStub.set("/repo/a.png", { content: "QUJD", binary: true, mimeType: "image/png" })
+    const { rerender } = render(<FileView absolutePath="/repo/a.png" />)
+    const img = document.querySelector(".image-zoom img") as HTMLImageElement
+    mockNaturalSize(img, 800, 600)
+    const container = document.querySelector(".file-view.image-view") as HTMLDivElement
+    stubScroll(container)
+    fireEvent.wheel(container, { deltaY: -100 })
+    expect(imageViewStateStub.get("/repo/a.png")?.scale).not.toBeNull()
+
+    fileContentsStub.set("/repo/a.png", { content: "WFla", binary: true, mimeType: "image/png" })
+    rerender(<FileView absolutePath="/repo/a.png" />)
+    const btn = document.querySelector(".image-zoom") as HTMLButtonElement
+    expect(btn.className).not.toContain("zoomed")
+    expect(imageViewStateStub.get("/repo/a.png")).toEqual({ scale: null, left: 0, top: 0 })
   })
 })
 
