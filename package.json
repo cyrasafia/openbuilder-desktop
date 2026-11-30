@@ -1,6 +1,6 @@
 {
   "name": "openbuilder-desktop",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "private": true,
   "description": "Cross-platform thin desktop client for opencode server. Electron + React; Linux targets GNOME/Wayland.",
   "license": "MIT",
