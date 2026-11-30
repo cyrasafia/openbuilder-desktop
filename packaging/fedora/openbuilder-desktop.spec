@@ -20,8 +20,8 @@ Requires:       alsa-lib, gtk3, nss, libXtst, libXScrnSaver, libnotify, libgcryp
 AutoReqProv:    no
 
 %description
-Thin desktop client for opencode server (Electron + React),
-optimized for GNOME/Wayland. Talks directly to the opencode HTTP/SSE API.
+Cross-platform thin desktop client for opencode server (Electron + React).
+Talks directly to the opencode HTTP/SSE API. On Linux it targets GNOME/Wayland.
 
 %prep
 %setup -q -n %{name}-%{version}

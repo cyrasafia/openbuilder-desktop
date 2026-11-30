@@ -1,0 +1,158 @@
+# 三平台发布打包 + GitHub Release（2026-11-30，跨平台定位，见 docs/design/design-architecture.md §1）
+# 触发：
+#   - 推送 v* tag：test → mac/arch/fedora 三平台构建 → 建 Release 并挂 4 个产物
+#     （2 个 dmg：x64/arm64；1 个 .pkg.tar.zst；1 个 .rpm）
+#   - 手动（workflow_dispatch）：只构建不发布——正式打 tag 前先手动验证全绿
+# 产物路径与本地打包一致（scripts/package-*.sh / electron-builder release 目录）。
+name: release
+
+# 最小权限：四个构建 job 的 GITHUB_TOKEN 只读；release job 单独显式提权 contents: write
+permissions:
+  contents: read
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  # 测试只跑一次（ubuntu），三平台构建复用结果
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME 与 package.json 版本 v$v 不一致" >&2
+            exit 1
+          fi
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+  mac:
+    needs: test
+    # macos-14 = Apple Silicon；其上可交叉构建 x64 + arm64（纯 JS 依赖，无原生模块）
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # electron 的 postinstall 可能被跳过（同 scripts/dev.sh 的兜底逻辑）：
+      # dist/path.txt 缺失会导致 electron-builder 找不到 Electron 二进制
+      - name: Ensure Electron binary
+        run: |
+          if [ ! -f node_modules/electron/path.txt ] || [ ! -d node_modules/electron/dist ]; then
+            node node_modules/electron/install.js
+          fi
+
+      # electron-vite build 产出 out/（files: ["out/**"] 的打包源，不进 git）
+      - name: Build renderer/main/preload bundles
+        run: npm run build
+
+      - name: Build macOS dmg (x64 + arm64, unsigned)
+        # --config 必须显式传：electron-builder 自动发现不认 electron-builder.config.ts
+        # 这个文件名（只认 electron-builder.{yml,json,js,cjs,ts}），裸跑读不到配置
+        run: npx electron-builder --mac --publish never --config electron-builder.config.ts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-dmg
+          path: release/*.dmg
+          if-no-files-found: error
+
+  arch:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      # 容器镜像内的数据库可能过期，先全量升级（否则 pacman 装包撞 key/依赖错误）
+      - name: Install build deps
+        run: pacman -Syu --noconfirm git nodejs npm
+
+      - uses: actions/checkout@v4
+
+      # makepkg 拒绝以 root 运行：建非 root 用户跑整个打包脚本
+      # （npm ci → electron 兜底 → electron-builder --dir → makepkg 全在 builder 用户下；
+      #   electron 兜底与 mac/fedora job 同源——postinstall 被跳过时 dist/path.txt 缺失）
+      - name: Build Arch package (makepkg)
+        run: |
+          useradd -m builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE' && npm ci --no-audit --no-fund && if [ ! -f node_modules/electron/path.txt ] || [ ! -d node_modules/electron/dist ]; then node node_modules/electron/install.js; fi && bash scripts/package-arch.sh"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-pkg
+          path: release/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  fedora:
+    needs: test
+    # scripts/package-fedora.sh 自带 docker run fedora:41 rpmbuild（runner 预装 docker）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Ensure Electron binary
+        run: |
+          if [ ! -f node_modules/electron/path.txt ] || [ ! -d node_modules/electron/dist ]; then
+            node node_modules/electron/install.js
+          fi
+
+      - name: Build Fedora RPM (rpmbuild inside fedora:41 container)
+        run: bash scripts/package-fedora.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-rpm
+          path: release/fedora/out/RPMS/x86_64/*.rpm
+          if-no-files-found: error
+
+  release:
+    needs: [mac, arch, fedora]
+    # 仅「推送事件 + tag ref」发布；workflow_dispatch 手动跑（即使选 tag ref）不发布
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist/
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "openbuilder-desktop $GITHUB_REF_NAME" \
+            --generate-notes

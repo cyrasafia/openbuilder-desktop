@@ -8,7 +8,7 @@ opencode 桌面端瘦客户端。本文档记录定位、架构与关键技术�
 
 - **是什么**：opencode server 的图形化桌面瘦客户端。壳只负责 UI 与本地资源桥接（进程、PTY、文件），业务逻辑全部在 opencode server 侧。
 - **目标用户**：开发者本人（单人自用）。不做多用户、鉴权、relay 等"产品化"能力。
-- **目标环境**：Linux / GNOME + Wayland 为主力环境，**性能（输入延迟、流式渲染流畅度）是第一优先级**；macOS / Windows 保持可构建可运行即可。
+- **目标环境（2026-11-30 修订：macOS 转正，跨平台是本项目的定位而非附加项）**：项目定位为跨平台桌面客户端，macOS 为正式支持平台（打包进发布流程）；此前仅 Linux 是因为初期单人自用、用户在 Linux。**Linux 端**：优先 GNOME + Wayland，不优先 KDE 或其他桌面环境，**不考虑支持 X11**（不做 X11 专门适配与测试）；Wayland 是主力环境，**性能（输入延迟、流式渲染流畅度）是第一优先级**。**Windows** 维持可构建可运行即可，不做发行包。
 - **兄弟项目**：`openbuilder`（Flutter 移动端）同为 opencode 瘦客户端。两端不共享 UI 代码，各自面向 opencode server API，互不为对方妥协设计。
 - **命名**：项目名不含 "opencode"，规避上游对衍生项目命名的声明要求。
 
@@ -17,6 +17,7 @@ opencode 桌面端瘦客户端。本文档记录定位、架构与关键技术�
 ### D1: 壳技术 = Electron（而非 Tauri）
 
 - 主力环境 GNOME + Wayland 下，Tauri 依赖的 WebKitGTK 存在输入延迟、IME（fcitx/ibus）兼容、流式高频重排卡顿等已知问题；本项目是输入密集 + 流式渲染密集型应用，正好命中其短板。
+- **跨平台论据（2026-11-30 增补，随 macOS 转正）**：Tauri 的跨平台 = 三套系统 webview（Linux WebKitGTK / macOS WKWebView / Windows WebView2），渲染与行为不一致，每端都是独立适配面；Electron 自带 Chromium，三平台渲染引擎一致，一份代码行为可预期。跨平台定位下这条从加分项变为决定性理由。
 - Electron 自带 Chromium（Ozone 后端），Wayland 支持成熟，渲染与输入表现可预期。
 - 实证：opencode 官方 desktop 与 openchamber 两个同类项目均选 Electron。
 - Wayland 启动参数：

@@ -90,3 +90,4 @@
 - [ ] 会话移动：chat Tab 右键可移到同项目其他工作区，运行中禁用；拖 chat Tab 悬停左栏同项目 worktree 行/项目行高亮、任意位置放手即移动（悬停回 Tab 条 = 重排序），进行中放手二次确认（确认先停后移、取消不动）；`204` 不提前改目录，`session.moved` 后原 Tab/消息/草稿保留且激活会话跟随目标；后台移动不抢激活；SSE 丢失由目标快照恢复，旧源快照不回卷
 - [ ] 降级项行为：无任务卡（无 todo 数据源）；设置无 Provider 页签；文件外部修改不自动刷新（重开 Tab 重拉）；文件树无 ignored 弱化
 - [ ] 打包冒烟：`npm run package:linux` 成功产出
+- [ ] 三平台 CI 发布（2026-11-30，跨平台定位转正）：推送 `v*` tag 触发 `.github/workflows/release.yml` 全绿——test（含 tag/版本一致性校验）→ mac（x64 + arm64 未签名 dmg，identity: null）+ arch（makepkg，.pkg.tar.zst）+ fedora（rpmbuild，.rpm）三产物 job，GitHub Release 自动创建并挂 4 个产物；手动触发（workflow_dispatch）只构建不发布
