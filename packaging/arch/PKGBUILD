@@ -5,7 +5,7 @@
 pkgname=openbuilder-desktop
 pkgver=0.5.8
 pkgrel=1
-pkgdesc="Thin desktop client for opencode server (Electron + React), optimized for GNOME/Wayland"
+pkgdesc="Cross-platform thin desktop client for opencode server (Electron + React); Linux targets GNOME/Wayland"
 arch=('x86_64')
 url="https://github.com/cyrasafia/openbuilder-desktop"
 license=('MIT')

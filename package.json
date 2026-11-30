@@ -2,7 +2,7 @@
   "name": "openbuilder-desktop",
   "version": "0.5.8",
   "private": true,
-  "description": "Thin desktop client for opencode server. Electron + React, optimized for GNOME/Wayland.",
+  "description": "Cross-platform thin desktop client for opencode server. Electron + React; Linux targets GNOME/Wayland.",
   "license": "MIT",
   "type": "module",
   "main": "./out/main/index.js",
@@ -11,7 +11,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "package:linux": "electron-vite build && electron-builder --linux",
+    "package:linux": "electron-vite build && electron-builder --linux --config electron-builder.config.ts",
+    "package:mac": "electron-vite build && electron-builder --mac --config electron-builder.config.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "vendor:md": "node scripts/regen-github-markdown-css.mjs"

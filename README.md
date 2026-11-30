@@ -67,6 +67,14 @@ npm run build
 # Linux 安装包（electron-builder）
 npm run package:linux
 
+# macOS 安装包（需在 macOS 机器上执行；产物为未签名 dmg）
+npm run package:mac
+
+# 三平台自动发布：推送 v* tag 触发 release workflow——
+# GitHub Actions 构建 macOS dmg（x64/arm64）、Arch 包、Fedora 包，
+# 并自动创建 GitHub Release 挂载全部产物；
+# 手动触发（Actions 页面）只构建不发布，用于打 tag 前验证
+
 # 发行包：Arch（makepkg，产物 release/arch/*.pkg.tar.zst）
 bash scripts/package-arch.sh
 
@@ -143,6 +151,15 @@ npm run build
 
 # Linux installer (electron-builder)
 npm run package:linux
+
+# macOS installer (must run on macOS; produces an unsigned dmg)
+npm run package:mac
+
+# Automated three-platform release: pushing a v* tag triggers the release
+# workflow — GitHub Actions builds macOS dmg (x64/arm64), Arch and Fedora
+# packages, then creates a GitHub Release with all artifacts attached;
+# manual dispatch (Actions page) builds without publishing, for
+# pre-tag verification
 
 # Distribution package: Arch (makepkg, output release/arch/*.pkg.tar.zst)
 bash scripts/package-arch.sh

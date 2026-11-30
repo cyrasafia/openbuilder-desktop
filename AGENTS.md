@@ -8,12 +8,13 @@ opencode 桌面端瘦客户端（Electron + React），姊妹项目为同目录�
 - `npm run build` / `npm run typecheck`（node+web 双 tsconfig）/ `npm run test`（vitest，约千余用例——以实跑为准）
 - 联调：本机 opencode server `http://127.0.0.1:15120`（Basic auth——密码见 systemd unit；不要停止/重启。pin 随 server 升至 2.4.1（2026-11-25；上次 2026-10-25 升 2.1.3）——升级后如需回归按 pin 核对；契约变化审计逐版本见 docs/ref/ref-pin-bump-2.1.3.md（2.0.18→2.1.3）、ref-pin-bump-2.2.0.md（→2.2.0）、ref-pin-bump-2.4.1.md（→2.4.1））；v1 回归（如需）另起 1.18.x 二进制于其他端口；CDP 驱动 E2E 用 `--remote-debugging-port=9222`
 - preload 必须 CJS 输出（`.cjs`）——sandbox:true 不支持 ESM preload（electron.vite.config.ts 有注释）
-- 打包：`npm run package:linux`（electron-builder）；发行包用 `scripts/package-arch.sh`（makepkg）/ `scripts/package-fedora.sh`（fedora:41 容器内 rpmbuild）。两个发行包脚本**打包成功后默认清理中间产物**（组装件 + `release/linux-unpacked`；失败不清理便于排查），需保留时加 `--keep-intermediates`（2026-10-12 增）
+- 打包（本地 Linux）：`npm run package:linux`（electron-builder）；发行包用 `scripts/package-arch.sh`（makepkg）/ `scripts/package-fedora.sh`（fedora:41 容器内 rpmbuild）。两个发行包脚本**打包成功后默认清理中间产物**（组装件 + `release/linux-unpacked`；失败不清理便于排查），需保留时加 `--keep-intermediates`（2026-10-12 增）
+- 打包（远端 CI，2026-11-30 增，macOS 转正见 design-architecture §1）：**tag 驱动**——推送 `v*` tag 触发 `.github/workflows/release.yml`：test（ubuntu，含 tag 与 package.json 版本一致性校验）→ mac（macos-14，x64+arm64 未签名 dmg）/ arch（archlinux:base-devel 容器内 makepkg，非 root 用户跑）/ fedora（ubuntu 宿主跑脚本，自带 docker run fedora:41 rpmbuild）→ `gh release create` 建 GitHub Release 挂 4 个产物。**手动触发（workflow_dispatch）只构建不发布**——正式打 tag 前先手动验证全绿。本地是 Linux：mac 构建只走 CI，本地跑 `npm run package:mac` 必失败（dmg 依赖 macOS 的 hdiutil）；arch/fedora 发行包仍可本地打
 
 ## 必读文档（写任何代码/文档前）
 
 - `PRINCIPLES.md`（根目录，设计原则）— 基本原则 Keep Lean（保持精简）+ 三条推论（服务用户/不做大而全/理念先行）+ 目标用户与工作流推导（产品定位、功能取向、三栏布局）+ 界面理念 Everything is a tab。**功能取舍与版本规划的判据源**，spec/design 文档与其冲突时先修订本文
-- `docs/design/design-architecture.md` — 技术栈与 4 条关键决策（D1–D4）及依据。**决策不可被隐式推翻**：Electron 而非 Tauri（GNOME/Wayland 性能）；自建而非 fork opencode-desktop（其内嵌 server 不发 npm，fork 即冻结）；React 19 而非 Solid；无中间服务层，renderer 直连 opencode server
+- `docs/design/design-architecture.md` — 技术栈与 4 条关键决策（D1–D4）及依据。**决策不可被隐式推翻**：Electron 而非 Tauri（Linux GNOME/Wayland 性能 + 三平台渲染一致——Tauri 依赖系统 webview 三套行为不一，跨平台定位下为决定性理由）；自建而非 fork opencode-desktop（其内嵌 server 不发 npm，fork 即冻结）；React 19 而非 Solid；无中间服务层，renderer 直连 opencode server
 - `docs/spec/spec-v0.5.md` — 当前版本（v2 契约）功能范围、API 映射表、SSE+REST 对账策略、验收口径。改功能范围必须同步此文件（v0.1–v0.4 的 spec 见 git 历史）
 - `docs/design/design-layout.md` — 主界面三栏布局、Tab 注册制、project-scoped 语义。布局/交互改动以此为准
 - `docs/design/v1/design-v0.1-implementation.md` — v0.1 实现方案 + **联调实测的 API 契约事实**（prompt_async、file/content 包装、worktree API、浏览器连接池上限等，改通信层前必读）+ 三轮 code review 记录
