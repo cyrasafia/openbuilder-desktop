@@ -149,6 +149,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # gh 未带 --repo 时从本地 git remote 解析 owner/repo，release job 只 download
+      # artifact 非 git 仓库——2026-11-30 v0.5.9 首发实证 fatal: not a git repository
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
