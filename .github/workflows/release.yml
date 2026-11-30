@@ -44,8 +44,9 @@ jobs:
 
   mac:
     needs: test
-    # macos-14 = Apple Silicon；其上可交叉构建 x64 + arm64（纯 JS 依赖，无原生模块）
-    runs-on: macos-14
+    # macos-15 = Apple Silicon（macos-14 标签已被 GitHub 退役，2026-11-30 首跑实证）；
+    # 其上可交叉构建 x64 + arm64（纯 JS 依赖，无原生模块）
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -90,6 +91,11 @@ jobs:
         run: pacman -Syu --noconfirm git nodejs npm
 
       - uses: actions/checkout@v4
+
+      # makepkg 校验 PKGBUILD 的运行时依赖（depends 数组），容器内默认全缺——
+      # 2026-11-30 首跑实证 exit 8。依赖清单从模板动态取，避免与 PKGBUILD 漂移
+      - name: Install runtime deps
+        run: pacman -S --noconfirm --needed $(source packaging/arch/PKGBUILD && printf '%s ' "${depends[@]}")
 
       # makepkg 拒绝以 root 运行：建非 root 用户跑整个打包脚本
       # （npm ci → electron 兜底 → electron-builder --dir → makepkg 全在 builder 用户下；
