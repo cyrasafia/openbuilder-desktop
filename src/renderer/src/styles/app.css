@@ -2575,9 +2575,13 @@
 }
 
 /* 表头行号角头：同 sticky-left，不透明底与表头一致（表头行整体 sticky top，
- * z-index 已高于数据行；角头在本行内再压过横向滑动的其余表头单元格） */
+ * z-index 已高于数据行；角头在本行内再压过横向滑动的其余表头单元格）。
+ * 自带底线：角头高 30px 溢出表头内容区 1px（.csv-head 30px 含 1px 底线），
+ * 不透明底会盖住表头行的 border-bottom（子内容绘制在父边框之上）——其余
+ * 表头格透明底透出该线，角头须自绘对齐（用户真机反馈 2026-12-03） */
 .csv-hcell.csv-gutter {
   background: var(--surface-container);
+  border-bottom: 1px solid var(--outline-variant);
 }
 
 /* 斑马纹不做：虚拟窗口行进出致 nth-child 奇偶随滚动跳变（design-csv-preview §3） */
