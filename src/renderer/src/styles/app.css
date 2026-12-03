@@ -2544,6 +2544,14 @@
   border-right: none;
 }
 
+/* 行间框线（用户反馈 2026-12-03）：数据单元格补横向线，与列分隔线成完整网格。
+ * border 在单元格 30px band 内（border-box），top=idx×ROW_H 窗口几何不变；
+ * gutter 一并绘制（不透明底才不会挡住本行线）。角头不带（表头已有 border-bottom） */
+.csv-cell,
+.csv-row .csv-gutter {
+  border-bottom: 1px solid var(--outline-variant);
+}
+
 .csv-row {
   position: absolute;
   left: 0;
