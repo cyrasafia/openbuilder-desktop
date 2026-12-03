@@ -2536,12 +2536,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  /* 列分隔线：末列不豁免——末列 border-right 兼任表格右缘竖线（用户反馈
+   * 2026-12-03；每行总宽 = 角头 + Σ列宽恒等，右缘线逐行连续对齐） */
   border-right: 1px solid var(--outline-variant);
-}
-
-.csv-hcell:last-child,
-.csv-cell:last-child {
-  border-right: none;
 }
 
 /* 行间框线（用户反馈 2026-12-03）：数据单元格补横向线，与列分隔线成完整网格。

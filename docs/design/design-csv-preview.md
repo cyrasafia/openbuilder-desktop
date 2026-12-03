@@ -49,7 +49,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
     └ .csv-foot               状态条：{rows} 行 × {cols} 列 + 截断提示
   ```
 - **滚动恢复/捕获同 CodeView 契约**（组件自管滚动，外层 `fileScrollRef` 不消费）：`initialScrollTop` prop 挂载 layout effect 一次性应用（纯 DOM 同步布局，无需 CM 的 rAF 等待）；`onScrollTop` 上报 → FileView 落 `fileViewStates`（写入不 emit）。既有恢复 effect 对 CSV 预览态是 no-op（外层 overflow hidden 不滚，设值无害后清标记）——与 html iframe「条目记容器值（恒 0）、恢复 no-op」同类已知限制；模式切换归零语义不变（§2.2 既有）。
-- **单元格**：块级 + `line-height` 对齐行高，`white-space: nowrap` + ellipsis + `title` 悬浮看全值；mono 字体（`--font-mono`/`--text-mono`）；**框线**：列分隔线 + 行间横线（均 1px `outline-variant`，画在单元格 30px band 内——border-box 不改 `top=idx×ROW_H` 窗口几何；2026-12-03 用户反馈增补行间线）。
+- **单元格**：块级 + `line-height` 对齐行高，`white-space: nowrap` + ellipsis + `title` 悬浮看全值；mono 字体（`--font-mono`/`--text-mono`）；**框线**：列分隔线（末列不豁免——末列 border-right 兼任表格右缘竖线）+ 行间横线（均 1px `outline-variant`，画在单元格 30px band 内——border-box 不改 `top=idx×ROW_H` 窗口几何；行间线与右缘竖线为 2026-12-03 用户反馈增补）。
 - **列渲染封顶 `CSV_PREVIEW_MAX_COLS = 1_000`**（评审增补）：行虚拟滚动只窗口化行、列不窗口化——表头与窗口行按此上限封顶渲染，畸形宽记录（一行数万分隔符）不致 DOM 爆炸；解析不做列截断（数据保真），宽度数组/`.csv-inner` 总宽同受此约束（超出列不渲染）。
 - **斑马纹不做**：虚拟窗口行进出，`nth-child` 奇偶随滚动变化会跳变——固定行底色 + 列分隔线承担可读性。
 - **首行 = 表头**（数据文件通行约定，RFC 4180 不定义表头——纯预览约定）；表头行计入行上限与「行 × 列」计数的行数从数据行起算（总行 −1）。
@@ -123,3 +123,4 @@ reviewer 只读评审一轮：**无阻塞**，设计承诺逐条核对落地（R
 - **2026-12-03 行号列评审修订**（reviewer 一轮，解析逻辑推演无错，两项 major 修订）：① `.csv-row` 增 `z-index: 0` 自建 stacking context——原 gutter z1 逃逸出行容器（absolute 行无 stacking context）与表头 z1 同层竞争，DOM 序在后的行 gutter 纵向滚动时会盖在 sticky 表头上；② gutter 列宽单字 7px→8px（mono 数字 advance ≈7.8px，低估致 ≥4 位行号右对齐起点溢出被硬裁），公式改 `digits×8+18`，补宽度自适应用例锚定。待确认项：真机滚动一眼确认表头角区无行号残影（CSS 推演已给机制与修法，dev 起来顺手看）。vitest 1680/1680、typecheck 双侧全绿。
 - **2026-12-03 行间框线增补**（用户真机反馈「缺少框线」，表头正常 = 层级修复已实证）：数据单元格（含行号 gutter）补 `border-bottom` 1px `outline-variant`，与列分隔线成完整网格；border 画在 30px band 内（border-box），虚拟化窗口几何不变；角头不带行线（表头已有底线）。
 - **2026-12-03 角头底线修复**（同日二轮真机反馈）：行号角头缺下分隔线——根因是角头是唯一**不透明底**的表头单元格，而表头格高 30px 溢出 `.csv-head` 内容区 1px（30px 含 1px 底线），子内容绘制在父边框之上，不透明底把表头行的 border-bottom 盖住（其余表头格透明底透出该线故无感）。修复 = 角头自绘 `border-bottom` 对齐。
+- **2026-12-03 右缘竖线增补**（同日三轮真机反馈）：删 `.csv-*:last-child` 的 border-right 豁免——末列 border-right 兼任表格右缘竖线（每行总宽恒等，右缘线逐行连续）。
