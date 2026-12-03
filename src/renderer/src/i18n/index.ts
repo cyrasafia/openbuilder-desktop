@@ -124,6 +124,7 @@ const zh = {
   csvTruncated: "文件较大，仅预览前 {rows} 行",
   csvRowNo: "行号",
   csvRowTitle: "第 {row} 行 · 文件第 {line} 行",
+  csvColResize: "拖动调宽 · 双击复位",
   // markdown 相对路径图片占位（design-markdown-preview §2.8）
   mdImageFailed: "图片加载失败",
   // 页面内搜索（design-find-in-page）
@@ -493,6 +494,7 @@ const en: typeof zh = {
   csvTruncated: "Large file — showing first {rows} rows",
   csvRowNo: "Row",
   csvRowTitle: "Row {row} · file line {line}",
+  csvColResize: "Drag to resize · double-click to reset",
   mdImageFailed: "Failed to load image",
   findPlaceholder: "Find…",
   findMatchCount: "{active}/{matches}",

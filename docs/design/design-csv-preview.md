@@ -55,6 +55,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 - **首行 = 表头**（数据文件通行约定，RFC 4180 不定义表头——纯预览约定）；表头行计入行上限与「行 × 列」计数的行数从数据行起算（总行 −1）。
 - **行号列（2026-12-03 增补，用户诉求——修订 §3 原「不做」决策）**：行首 `.csv-gutter` 显示**数据行序号**（1 起，Excel/GitHub 惯例——用户反馈修订原「文件行号」口径：文件行起于 2 与惯例预期不符）。原「数据行序 ≠ 文件行号有误导」的顾虑由**悬浮 title 保留文件行号**化解（`startLines` 平行数组，解析器照常产出——「第 N 行 · 文件第 M 行」，空行跳过/引号跨行仍可溯源文件位置）。sticky-left 常驻（横向滚动行长数据时行号不丢，同 cm-gutters 先例：sticky 层 + 不透明底）+ `user-select: none`（复制不夹带行号）；角头为空表头单元格（title「行号」）；列宽按最大行号位数自适应（mono 数字 8px/字 + 18，min 44——7px 低估会让右对齐起点溢出被硬裁）；层级：`.csv-row` 自建 stacking context（z0）关住行内 gutter z1，表头 z1 恒在其上（纵向滚动行从表头下穿过）。
 - **解析/宽度 memo**：`useMemo([content, defaultDelimiter])`——SSE emit 高频重渲染不重复付出 O(内容) 解析（同 htmlDoc/imageSrc 决策）。
+- **列宽手动拖拽（2026-12-03 增补，用户诉求）**：表头单元格右缘 `.csv-resizer` 手柄（9px 命中区骑列分隔线，hover 高亮竖条，视觉沿用 sidebar-resize idiom；touch-action none 防触屏误判滚动；不设 z-index——横向滚动滑入 sticky 角头之下，角头恒可见）。拖拽与 panel-resize.tsx 同构：pointer capture 逐帧调宽，按下记**起点 state 宽 + 位移**计算（宽度本就是受控 state，不读实时 rect，无反馈回路）；`pointerId` 校验拒绝第二指串扰（触屏双指：异 pointer 的 move 不驱动、up 不终结——重入守卫只挡 down）；`up/cancel/卸载` 清拖拽态。手动宽 clamp `[64, 1600]`：下限对齐估算下限；**上限放宽是本功能价值**——估算 360 封顶下超长字段必然 ellipsis，手动放宽才能看全（§2.3 截断语义的交互侧补救），1600 防千列表把 inner 总宽拖飞。**双击手柄复位**该列估算宽（Excel autofit 惯例）。状态 = 组件内 `manual: Map<列索引, px>`，生效宽 = manual ?? 估算 ?? 64：**不落盘**（fileViewStates 不扩，Keep Lean——切预览/源码、关 Tab 重开回估算宽，与「模式切换滚动归零」语义一致）；file watch 刷新重算估算后 override **按列索引保留**。拖拽中复用 `:root.resizing` 类（panel 拖拽既有）并扩展 `user-select: none`（拖过单元格不拉出选区）。手柄 title 提示双语义（i18n `csvColResize`「拖动调宽 · 双击复位」）。已知边界：列不窗口化（§2.3 既有口径），千列畸形表拖拽逐帧 reconcile 全窗口行——真机卡顿再议 Row memo，不预支。
 
 ### 2.4 FileView 集成（workspace.tsx）
 
@@ -87,18 +88,19 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 |---|---|
 | `src/shared/file-kind.ts` | `isCsvPath` + `csvDefaultDelimiter`（§2.1） |
 | `src/renderer/src/components/csv-parse.ts` | 新：`parseCsv` / `detectCsvDelimiter` / `csvColumnWidths` / `CSV_PREVIEW_MAX_ROWS` / `CSV_PREVIEW_MAX_COLS`（§2.2） |
-| `src/renderer/src/components/csv-table.tsx` | 新：`CsvTableView` + `csvVisibleRange` + `CSV_ROW_H`（§2.3，含行号列 sticky-left） |
+| `src/renderer/src/components/csv-table.tsx` | 新：`CsvTableView` + `csvVisibleRange` + `CSV_ROW_H`（§2.3，含行号列 sticky-left、列宽拖拽手柄） |
 | `src/renderer/src/components/workspace.tsx` | previewable 纳入 isCsv、容器类三分、预览态 CsvTableView 子分支（§2.4） |
-| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated` / `csvRowNo` / `csvRowTitle`（zh + en） |
-| `src/renderer/src/styles/app.css` | `.file-view.csv-view` / `.csv-scroll` / `.csv-inner` / `.csv-head` / `.csv-row` / `.csv-cell` / `.csv-gutter` / `.csv-foot` |
+| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated` / `csvRowNo` / `csvRowTitle` / `csvColResize`（zh + en） |
+| `src/renderer/src/styles/app.css` | `.file-view.csv-view` / `.csv-scroll` / `.csv-inner` / `.csv-head` / `.csv-row` / `.csv-cell` / `.csv-gutter` / `.csv-resizer` / `.csv-foot` |
 | `src/renderer/src/components/csv-parse.test.ts` | 新：RFC 4180 用例（引号/转义/嵌入换行/CRLF/BOM/空行/截断/嗅探/列宽） |
-| `src/renderer/src/components/csv-table.test.tsx` | 新：窗口纯函数 + 渲染冒烟（表头/窗口行/状态条/截断提示/滚动上报） |
+| `src/renderer/src/components/csv-table.test.tsx` | 新：窗口纯函数 + 渲染冒烟（表头/窗口行/状态条/截断提示/滚动上报）+ 列宽拖拽（跟随/clamp/双击复位/刷新保留） |
 | `src/renderer/src/components/file-view.test.tsx` | CSV 分发（默认预览态表格 / 二态切换 / tsv 分隔符 / 分段显隐） |
 | `docs/spec/spec-v0.5.md` | v0.5.10 条目（版本范围同步） |
 
 ## 5. 验收
 
 - 打开 `.csv`：默认表格预览——首行为 sticky 表头，行虚拟滚动（窗口行数有界，滚动流畅），单元格 ellipsis + title 全值；底部状态条「N 行 × M 列」；
+- 表头右缘拖拽调宽：表头/数据格/总宽实时跟随，clamp [64, 1600]（360 估算封顶的超长字段拖宽后可完整显示）；双击手柄复位估算宽；file watch 内容刷新后手动列宽按列索引保留；
 - 超 100,000 行：解析停在完整记录边界，状态条显示截断提示；
 - 分号分隔（欧洲 Excel）CSV 经首行嗅探正确分列；`.tsv` 按 Tab 分列；
 - 工具条「预览 / 源码」二态：源码态为 CodeMirror 纯文本（行号 + Ctrl+F 搜索）；预览态 Ctrl+F 放行无动作；模式按路径记忆、切 Tab 往返恢复；
@@ -126,3 +128,5 @@ reviewer 只读评审一轮：**无阻塞**，设计承诺逐条核对落地（R
 - **2026-12-03 右缘竖线增补**（同日三轮真机反馈）：删 `.csv-*:last-child` 的 border-right 豁免——末列 border-right 兼任表格右缘竖线（每行总宽恒等，右缘线逐行连续）。
 - **2026-12-03 行号口径修订**（用户反馈「从 2 开始」）：gutter 由文件行号改为**数据行序号**（1 起，Excel/GitHub 惯例）；文件行号退到悬浮 title（`第 N 行 · 文件第 M 行`，startLines 解析产出不变）——溯源能力保留，展示口径回归惯例。gutterW 改按数据行数位数计。i18n：`csvLineNumber` → `csvRowNo`（角头）+ `csvRowTitle`（格子 title）。
 - **2026-12-03 列宽截断修复**（用户反馈「列宽不准、内容经常截断」）：`charWidth` latin 档 7px→8px、CJK 档 13px→14px。根因：mono 实测 advance ≈7.8px（0.6em @13px），原 7px 逐字符低估累计（30 字符短 24px）→ ellipsis 截断；与行号列评审修订②同坑（当时 gutter 已改 8px/字，数据列未同步）。放大器：全局 border-box 下内容区 = 列宽 − pad 17，估算与渲染**零容差**，偏窄即截断。CJK 13px 对 Noto Sans CJK（1em）精确但零余量，+1px 保险。两档只向上取整不向下（方向安全：估宽偏宽只多留白，偏窄即截断）。补 latin 40 字符 = 337 不封顶用例锚定（原 7px/字估 297 < 真实 312，正是截断复现口径）。360 封顶维持设计口径：超长字段依旧 ellipsis + 悬浮 title 看全文。
+- **2026-12-03 列宽拖拽增补**（用户诉求）：表头右缘 `.csv-resizer` 手柄拖拽调宽（panel-resize.tsx 同构 pointer capture；宽度受控，按下记起点 state 宽 + 位移，不读实时 rect），clamp `[64, 1600]`——上限放宽是 360 估算封顶截断的**交互侧补救**（估算口径仍是全自动路径的基准）；双击复位估算宽（Excel autofit 惯例）。状态 = 组件内 `manual: Map<列索引, px>`，生效宽 = manual ?? 估算 ?? 64，不落盘（切模式/关 Tab 回估算宽，同「模式切换滚动归零」语义）；file watch 刷新按列索引保留。`:root.resizing` 扩展 `user-select: none`（panel/CSV 拖拽共用）。i18n 增 `csvColResize`。见 §2.3。
+- **2026-12-03 列宽拖拽评审修订**（reviewer 一轮，无阻塞，三项非阻塞采纳）：① minor——drag ref 增 `pointerId` 并在 move/up 校验一致，拒第二指串扰（触屏双指：异指 move 驱动 / up 提前终结；重入守卫只挡 down；panel-resize 同类暴露属既有，本次不扩散），补双指用例；② nit——补「拖拽中卸载 resizing 类不残留」用例（useEffect 兜底为独立分支）；③ nit——手柄数用例改真 ragged 行（数据 3 列 > 表头 2 列，手柄仍只随表头）。nit「零视觉变化 move 写入同值 override」采纳评审意见不修：影响小且双击复位自愈。

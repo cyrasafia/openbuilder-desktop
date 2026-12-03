@@ -8,10 +8,18 @@
  * onScrollTop 上报 → FileView 落 fileViewStates（写入不 emit，高频）。
  *
  * 结构：.csv-scroll（双轴滚动）→ .csv-inner（显式宽度 = 行号列宽 + 列宽和）→
- * sticky 表头（含行号角头）+ absolute 窗口行（top = idx×ROW_H，行首 .csv-gutter
- * sticky-left 常驻）；状态条 .csv-foot（行 × 列 + 截断提示）。
+ * sticky 表头（含行号角头，列右缘 .csv-resizer 手柄拖拽调宽/双击复位）+
+ * absolute 窗口行（top = idx×ROW_H，行首 .csv-gutter sticky-left 常驻）；
+ * 状态条 .csv-foot（行 × 列 + 截断提示）。
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
 import { useI18n } from "../app"
 import { format } from "../i18n"
 import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS, csvColumnWidths, parseCsv } from "./csv-parse"
@@ -21,6 +29,12 @@ import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS, csvColumnWidths, parseCsv }
 export const CSV_ROW_H = 30
 /** 窗口 overscan 行数（快速滚动不露白） */
 export const CSV_OVERSCAN = 8
+
+/** 手动列宽 clamp（design-csv-preview §2.3 列宽拖拽）：下限对齐估算下限；
+ *  上限放宽是本功能价值——估算 360 封顶下超长字段必然 ellipsis，手动放宽才能
+ *  看全；1600 防千列表把 inner 总宽拖飞（拖出横向滚动失控量级） */
+const CSV_COL_DRAG_MIN = 64
+const CSV_COL_DRAG_MAX = 1600
 
 /**
  * 可见行窗口纯函数（独立导出可单测——jsdom 无布局）：scrollTop 含 sticky 表头
@@ -56,6 +70,14 @@ export function CsvTableView({
   // （同 htmlDoc/imageSrc 决策）
   const parsed = useMemo(() => parseCsv(content, defaultDelimiter), [content, defaultDelimiter])
   const widths = useMemo(() => csvColumnWidths(parsed.rows), [parsed])
+  // 手动列宽（design-csv-preview §2.3 列宽拖拽）：组件内态按列索引覆盖估算宽——
+  // 不落盘（fileViewStates 不扩，Keep Lean）：切模式/关 Tab 回估算宽，与「模式
+  // 切换滚动归零」语义一致；file watch 刷新重算估算，override 按索引保留
+  const [manual, setManual] = useState<Map<number, number>>(new Map())
+  const effWidths = useMemo(
+    () => widths.map((w, i) => manual.get(i) ?? w),
+    [widths, manual],
+  )
   const headerCells = parsed.rows[0] ?? []
   const dataRowCount = Math.max(0, parsed.rows.length - 1)
   // 行号列宽自适应最大行号位数（数据行序号，1 起）：mono 数字 advance ≈7.8px
@@ -67,9 +89,73 @@ export function CsvTableView({
     [dataRowCount],
   )
   const totalWidth = useMemo(
-    () => (headerCells.length > 0 ? widths.reduce((sum, w) => sum + w, 0) + gutterW : 0),
-    [widths, gutterW, headerCells.length],
+    () => (headerCells.length > 0 ? effWidths.reduce((sum, w) => sum + w, 0) + gutterW : 0),
+    [effWidths, gutterW, headerCells.length],
   )
+
+  // 列宽拖拽（panel-resize.tsx 同构）：按下记起点 state 宽 + 位移计算——宽度本
+  // 就是受控 state，不读实时 rect（无反馈回路）。pointerId 校验拒绝第二指串扰：
+  // 重入守卫只挡 down，触屏双指时第二指的 move 驱动 / up 提前终结都须拒（评审
+  // minor 1；panel-resize 同类暴露本次不扩散）。up/cancel/卸载兜底均清 resizing
+  const drag = useRef<{
+    col: number
+    startX: number
+    startW: number
+    pointerId: number
+  } | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (drag.current) {
+        drag.current = null
+        document.documentElement.classList.remove("resizing")
+      }
+    }
+  }, [])
+
+  const onResizeDown = (col: number, e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    if (drag.current) return
+    drag.current = { col, startX: e.clientX, startW: effWidths[col] ?? 64, pointerId: e.pointerId }
+    try {
+      // jsdom 无 setPointerCapture；无捕获时快速拖出会丢帧，真机由捕获兜底
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // 已释放/无效 pointerId 等抛 NotFoundError——捕获失败不阻断拖拽
+    }
+    document.documentElement.classList.add("resizing")
+  }
+
+  const onResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d || d.pointerId !== e.pointerId) return
+    const w = Math.min(
+      CSV_COL_DRAG_MAX,
+      Math.max(CSV_COL_DRAG_MIN, Math.round(d.startW + e.clientX - d.startX)),
+    )
+    setManual((prev) => {
+      if (prev.get(d.col) === w) return prev // clamp 到位后同值帧不重渲染
+      const next = new Map(prev)
+      next.set(d.col, w)
+      return next
+    })
+  }
+
+  const endResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return
+    drag.current = null
+    document.documentElement.classList.remove("resizing")
+  }
+
+  // 双击复位该列估算宽（Excel autofit 惯例）：无 override 时 no-op（不触发重渲染）
+  const resetCol = (col: number) => {
+    setManual((prev) => {
+      if (!prev.has(col)) return prev
+      const next = new Map(prev)
+      next.delete(col)
+      return next
+    })
+  }
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(initialScrollTop ?? 0)
@@ -111,8 +197,20 @@ export function CsvTableView({
               <div className="csv-hcell csv-gutter" style={{ width: gutterW }} title={t.csvRowNo} />
               {/* 列渲染封顶（CSV_PREVIEW_MAX_COLS）：畸形宽记录不致 DOM 爆炸（§2.3） */}
               {headerCells.slice(0, CSV_PREVIEW_MAX_COLS).map((cell, i) => (
-                <div key={i} className="csv-hcell" style={{ width: widths[i] ?? 64 }} title={cell}>
+                <div key={i} className="csv-hcell" style={{ width: effWidths[i] ?? 64 }} title={cell}>
                   {cell}
+                  {/* 列宽拖拽手柄：盖住右缘分隔线位置，hover 高亮（app.css）；title
+                      提示拖动/双击双语义（无障碍走 aria-hidden，交互纯指针） */}
+                  <div
+                    className="csv-resizer"
+                    aria-hidden
+                    title={t.csvColResize}
+                    onPointerDown={(e) => onResizeDown(i, e)}
+                    onPointerMove={onResizeMove}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onDoubleClick={() => resetCol(i)}
+                  />
                 </div>
               ))}
             </div>
@@ -138,7 +236,7 @@ export function CsvTableView({
                   (_, i) => {
                     const cell = row[i] ?? ""
                     return (
-                      <div key={i} className="csv-cell" style={{ width: widths[i] ?? 64 }} title={cell}>
+                      <div key={i} className="csv-cell" style={{ width: effWidths[i] ?? 64 }} title={cell}>
                         {cell}
                       </div>
                     )

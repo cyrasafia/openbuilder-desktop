@@ -16,6 +16,7 @@ vi.mock("../app", () => ({
       csvTruncated: "文件较大，仅预览前 {rows} 行",
       csvRowNo: "行号",
       csvRowTitle: "第 {row} 行 · 文件第 {line} 行",
+      csvColResize: "拖动调宽 · 双击复位",
     },
     locale: "zh" as const,
   }),
@@ -197,5 +198,114 @@ describe("CsvTableView 渲染", () => {
     // 窗口从恢复偏移起算
     const firstCell = container.querySelector(".csv-row .csv-cell") as HTMLElement
     expect(firstCell.textContent).toBe(`v${50 - 1 - CSV_OVERSCAN}`)
+  })
+})
+
+describe("CsvTableView 列宽拖拽（design-csv-preview §2.3 列宽拖拽）", () => {
+  /** 内容两列各 64px（估算下限）：拖拽位移直接等于目标宽变化 */
+  const SAMPLE = "id,name\n1,甲\n2,乙\n3,丙"
+
+  const resizer = (container: HTMLElement, col: number) =>
+    container.querySelectorAll(".csv-resizer")[col] as HTMLElement
+
+  it("拖拽加宽：表头/数据格/inner 总宽实时跟随（起点 state 宽 + 位移）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    // 初始：两列各 64 + 角头 44 = 172
+    expect((container.querySelector(".csv-inner") as HTMLElement).style.width).toBe("172px")
+    act(() => {
+      fireEvent.pointerDown(resizer(container, 0), { button: 0, clientX: 0, pointerId: 1 })
+      fireEvent.pointerMove(resizer(container, 0), { clientX: 36, pointerId: 1 })
+    })
+    // 64 + 36 = 100；inner = 100 + 64 + 44 = 208
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("100px")
+    const cells = container.querySelectorAll(".csv-row")[0].querySelectorAll(".csv-cell")
+    expect((cells[0] as HTMLElement).style.width).toBe("100px")
+    expect((cells[1] as HTMLElement).style.width).toBe("64px")
+    expect((container.querySelector(".csv-inner") as HTMLElement).style.width).toBe("208px")
+    act(() => {
+      fireEvent.pointerUp(resizer(container, 0), { pointerId: 1 })
+      // up 后拖拽结束：再 move 不再变化
+      fireEvent.pointerMove(resizer(container, 0), { clientX: 200, pointerId: 1 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("100px")
+  })
+
+  it("clamp 两端：下限 64 / 上限 1600（上限是 360 估算封顶的截断补救）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    act(() => {
+      fireEvent.pointerDown(resizer(container, 0), { button: 0, clientX: 0, pointerId: 1 })
+      fireEvent.pointerMove(resizer(container, 0), { clientX: -5000, pointerId: 1 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("64px")
+    act(() => {
+      fireEvent.pointerMove(resizer(container, 0), { clientX: 20000, pointerId: 1 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("1600px")
+    act(() => {
+      fireEvent.pointerUp(resizer(container, 0), { pointerId: 1 })
+    })
+  })
+
+  it("第二指串扰拒绝：pointerId 不符的 move 不驱动、up 不终结拖拽（触屏双指，评审 minor 1）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const r = resizer(container, 0)
+    act(() => {
+      fireEvent.pointerDown(r, { button: 0, clientX: 0, pointerId: 1 })
+      // 第二指 move：位移不落到拖拽列
+      fireEvent.pointerMove(r, { clientX: 36, pointerId: 2 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("64px")
+    act(() => {
+      // 第二指 up：不终结第一指的拖拽
+      fireEvent.pointerUp(r, { pointerId: 2 })
+      fireEvent.pointerMove(r, { clientX: 36, pointerId: 1 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("100px")
+    act(() => {
+      fireEvent.pointerUp(r, { pointerId: 1 })
+    })
+    expect(document.documentElement.classList.contains("resizing")).toBe(false)
+  })
+
+  it("双击复位该列估算宽（Excel autofit 惯例）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    act(() => {
+      fireEvent.pointerDown(resizer(container, 0), { button: 0, clientX: 0, pointerId: 1 })
+      fireEvent.pointerMove(resizer(container, 0), { clientX: 36, pointerId: 1 })
+      fireEvent.pointerUp(resizer(container, 0), { pointerId: 1 })
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("100px")
+    act(() => {
+      fireEvent.doubleClick(resizer(container, 0))
+    })
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("64px")
+  })
+
+  it("file watch 内容刷新：override 按列索引保留", () => {
+    const { container, rerender } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    act(() => {
+      fireEvent.pointerDown(resizer(container, 0), { button: 0, clientX: 0, pointerId: 1 })
+      fireEvent.pointerMove(resizer(container, 0), { clientX: 36, pointerId: 1 })
+      fireEvent.pointerUp(resizer(container, 0), { pointerId: 1 })
+    })
+    rerender(<CsvTableView content="id,name\n4,丁" defaultDelimiter="," />)
+    expect((container.querySelectorAll(".csv-hcell")[1] as HTMLElement).style.width).toBe("100px")
+  })
+
+  it("拖拽中卸载：resizing 类不残留（useEffect 兜底，评审 nit 3）", () => {
+    const { container, unmount } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    act(() => {
+      fireEvent.pointerDown(resizer(container, 0), { button: 0, clientX: 0, pointerId: 1 })
+    })
+    expect(document.documentElement.classList.contains("resizing")).toBe(true)
+    unmount()
+    expect(document.documentElement.classList.contains("resizing")).toBe(false)
+  })
+
+  it("手柄仅表头列有：角头与 ragged 超出表头的数据列均无手柄", () => {
+    // 数据行 3 列 > 表头 2 列：手柄仍只随表头出 2 个（花括号表达式——JSX 属性
+    // 字符串不处理 \n 转义，裸属性会变单行字面量）
+    const { container } = render(<CsvTableView content={"id,name\n1,2,3"} defaultDelimiter="," />)
+    expect(container.querySelectorAll(".csv-resizer")).toHaveLength(2)
   })
 })

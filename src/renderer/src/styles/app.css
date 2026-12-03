@@ -122,11 +122,16 @@
   background: var(--outline-variant);
 }
 
-/* 拖拽调宽期间：子帧（html 预览 iframe / 后续嵌入视图）不吞 pointer */
+/* 拖拽调宽期间：子帧（html 预览 iframe / 后续嵌入视图）不吞 pointer；全局禁
+ * 选中——panel 拖拽滑过侧栏文字、CSV 列宽拖拽滑过单元格均不拉出选区 */
 :root.resizing iframe,
 :root.resizing embed,
 :root.resizing object {
   pointer-events: none;
+}
+
+:root.resizing {
+  user-select: none;
 }
 
 .app-shell {
@@ -2536,6 +2541,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  /* 列宽拖拽手柄定位锚（.csv-resizer absolute 于表头格右缘）；gutter 的
+   * position 在下方 .csv-gutter 规则被 sticky 覆盖（同特异性后者胜，序保证） */
+  position: relative;
   /* 列分隔线：末列不豁免——末列 border-right 兼任表格右缘竖线（用户反馈
    * 2026-12-03；每行总宽 = 角头 + Σ列宽恒等，右缘线逐行连续对齐） */
   border-right: 1px solid var(--outline-variant);
@@ -2569,6 +2577,34 @@
   color: var(--outline);
   text-align: right;
   user-select: none;
+}
+
+/* 列宽拖拽手柄（design-csv-preview §2.3 列宽拖拽增补）：表头格右缘 9px 命中
+ * 区（骑 border-right 分隔线），hover 高亮 1px 竖条（视觉沿用
+ * sidebar-resize::after idiom）；touch-action none——触屏拖手柄不被判为滚动；
+ * 不设 z-index：横向滚动滑入 sticky 角头（z1）之下，角头恒可见 */
+.csv-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.csv-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 1px;
+  background: transparent;
+}
+
+.csv-resizer:hover::after {
+  background: var(--outline);
 }
 
 /* 表头行号角头：同 sticky-left，不透明底与表头一致（表头行整体 sticky top，
