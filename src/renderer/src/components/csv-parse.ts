@@ -158,9 +158,13 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
   return { rows, startLines, truncated }
 }
 
-/** 单字符像素宽近似（13px mono：latin/数字 ≈7px，CJK/全角 ≈13px，余字面取宽档） */
+/** 单字符像素宽近似（13px mono：latin/数字 ≈8px、CJK/全角 ≈14px，余字面取窄档）。
+ *  latin 档 7→8（2026-12-03 修订）：mono 实测 advance ≈7.8px（0.6em），原 7px 逐字符
+ *  低估累计致内容截断（与行号列同坑，同修为 8px/字）；CJK 档 13→14：1em 精确但零
+ *  余量，回退字体略宽即复发，留 1px 保险。border-box 下内容区 = 列宽 − pad，估算
+ *  偏窄立即 ellipsis，故两档都只向上取整不向下 */
 function charWidth(ch: string): number {
-  return ch.charCodeAt(0) > 0x2e7f ? 13 : 7
+  return ch.charCodeAt(0) > 0x2e7f ? 14 : 8
 }
 
 const CSV_COL_MIN = 64

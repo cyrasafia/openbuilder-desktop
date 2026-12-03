@@ -192,15 +192,22 @@ describe("csvColumnWidths", () => {
     const rows = [["id", "name"], ["1", "ab"]]
     const widths = csvColumnWidths(rows)
     expect(widths.length).toBe(2)
-    expect(widths[0]).toBe(64) // "id"(2×7+24=38) → 下限 64
+    expect(widths[0]).toBe(64) // "id"(2×8+17=33) → 下限 64
     expect(widths[1]).toBe(64)
   })
 
-  it("CJK 字符按宽档加权（13px/字）", () => {
-    // "中文列名" = 4×13 + padding 17（CSS padding 16 + border 1）= 69
-    // （latin 同宽字符串是 4×7+17 = 45 → 下限 64）
+  it("latin 按实测 mono advance 取整 8px/字（2026-12-03 截断修订锚定）", () => {
+    // 40 字符 latin：40×8 + padding 17 = 337 < 360 不封顶——原 7px/字估 297，
+    // 真实渲染 40×7.8 = 312 > 297 → 内容区不足，ellipsis 截断（bug 复现口径）
+    const widths = csvColumnWidths([["x".repeat(40)]])
+    expect(widths[0]).toBe(337)
+  })
+
+  it("CJK 字符按宽档加权（14px/字）", () => {
+    // "中文列名" = 4×14 + padding 17（CSS padding 16 + border 1）= 73
+    // （latin 同宽字符串是 4×8+17 = 49 → 下限 64）
     const widths = csvColumnWidths([["中文列名"], ["值"]])
-    expect(widths[0]).toBe(69)
+    expect(widths[0]).toBe(73)
   })
 
   it("长字段封顶 360", () => {
