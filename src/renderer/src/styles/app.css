@@ -2474,6 +2474,98 @@
   background: var(--surface-container-lowest);
 }
 
+/* ---------- CSV 表格预览（design-csv-preview §2.3） ----------
+ * 外层不滚不出血（同 html-view）：滚动 = .csv-scroll 自管双轴（行虚拟化窗口，
+ * 行高 CSV_ROW_H=30px 对齐 --row-list 行密度单一来源）；源码态同用此容器
+ * （CM 内滚自管） */
+.file-view.csv-view {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.csv-scroll {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  /* 窗口化行进出自不改变总高（.csv-body 显式 height），锚定无从触发；防御性
+   * 对齐 .file-view（design-tab-state-memory §2.2：偏移按绝对 scrollTop 记忆/恢复） */
+  overflow-anchor: none;
+}
+
+.csv-inner {
+  position: relative;
+  min-width: 100%;
+}
+
+.csv-body {
+  position: relative;
+}
+
+.csv-head,
+.csv-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.csv-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* 行高单一来源 --row-list（30px）：TS 侧 CSV_ROW_H 与此对齐（组件窗口公式
+   * 用数像素值，tokens 是唯一权威——改 token 须同步 csv-table.tsx 常量） */
+  height: var(--row-list);
+  /* 不透明底：纵向滚动时数据行从表头下穿过（同 cm-gutters 决策） */
+  background: var(--surface-container);
+  border-bottom: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-weight: var(--weight-semibold);
+}
+
+.csv-hcell,
+.csv-cell {
+  flex: none;
+  height: var(--row-list);
+  line-height: var(--row-list);
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-right: 1px solid var(--outline-variant);
+}
+
+.csv-hcell:last-child,
+.csv-cell:last-child {
+  border-right: none;
+}
+
+.csv-row {
+  position: absolute;
+  left: 0;
+}
+
+/* 斑马纹不做：虚拟窗口行进出致 nth-child 奇偶随滚动跳变（design-csv-preview §3） */
+
+.csv-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--control-h);
+  padding: 0 12px;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--outline);
+  font-size: var(--text-xs);
+}
+
+.csv-foot-note {
+  color: var(--on-surface-variant);
+}
+
 .code-view-host,
 .code-view-host .cm-editor {
   height: 100%;

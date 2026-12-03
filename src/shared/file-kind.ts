@@ -39,3 +39,24 @@ export function isPdfPath(path: string): boolean {
   const base = path.split("/").pop() ?? ""
   return base.toLowerCase().endsWith(".pdf")
 }
+
+/**
+ * CSV/TSV 判定（design-csv-preview §2.1）：同 isImagePath 规则（basename 最后
+ * 一个非前导点的后缀、大小写不敏感、点文件不命中）。分发只按扩展名，不嗅探内容。
+ */
+export function isCsvPath(path: string): boolean {
+  const base = path.split("/").pop() ?? ""
+  const dot = base.lastIndexOf(".")
+  if (dot <= 0) return false
+  const ext = base.slice(dot + 1).toLowerCase()
+  return ext === "csv" || ext === "tsv"
+}
+
+/**
+ * CSV 预览的缺省分隔符（design-csv-preview §2.1）：.tsv → tab；.csv → 逗号
+ * （解析器再按首行计数嗅探分号/Tab 覆写，design-csv-preview §2.2）。
+ */
+export function csvDefaultDelimiter(path: string): string {
+  const base = path.split("/").pop() ?? ""
+  return base.toLowerCase().endsWith(".tsv") ? "\t" : ","
+}

@@ -119,6 +119,9 @@ const zh = {
   binaryUnsupported: "二进制文件，暂不支持预览",
   imageZoomToggle: "切换缩放（适应窗口 / 原始尺寸）",
   imageDecodeFailed: "图片解码失败",
+  // CSV 表格预览（design-csv-preview）
+  csvRowsMeta: "{rows} 行 × {cols} 列",
+  csvTruncated: "文件较大，仅预览前 {rows} 行",
   // markdown 相对路径图片占位（design-markdown-preview §2.8）
   mdImageFailed: "图片加载失败",
   // 页面内搜索（design-find-in-page）
@@ -483,6 +486,9 @@ const en: typeof zh = {
   binaryUnsupported: "Binary file — no preview",
   imageZoomToggle: "Toggle zoom (fit / actual size)",
   imageDecodeFailed: "Failed to decode image",
+  // CSV 表格预览（design-csv-preview）
+  csvRowsMeta: "{rows} rows × {cols} cols",
+  csvTruncated: "Large file — showing first {rows} rows",
   mdImageFailed: "Failed to load image",
   findPlaceholder: "Find…",
   findMatchCount: "{active}/{matches}",
