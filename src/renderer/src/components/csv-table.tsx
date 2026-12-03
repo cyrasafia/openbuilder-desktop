@@ -58,13 +58,14 @@ export function CsvTableView({
   const widths = useMemo(() => csvColumnWidths(parsed.rows), [parsed])
   const headerCells = parsed.rows[0] ?? []
   const dataRowCount = Math.max(0, parsed.rows.length - 1)
-  // 行号列宽自适应最大行号位数：mono 数字 advance ≈7.8px（13px mono 的常见
-  // 字体度量），按 8px/字 + padding 17 计——低估会让右对齐行号起点溢出被硬裁
-  // （text-overflow 只管末端），min 44 防一位数过窄（行号列评审 major 2）
-  const gutterW = useMemo(() => {
-    const last = parsed.startLines.length > 0 ? parsed.startLines[parsed.startLines.length - 1] : 1
-    return Math.max(44, String(last).length * 8 + 18)
-  }, [parsed])
+  // 行号列宽自适应最大行号位数（数据行序号，1 起）：mono 数字 advance ≈7.8px
+  // （13px mono 的常见字体度量），按 8px/字 + padding 17 计——低估会让右对齐
+  // 行号起点溢出被硬裁（text-overflow 只管末端），min 44 防一位数过窄（行号列
+  // 评审 major 2）
+  const gutterW = useMemo(
+    () => Math.max(44, String(Math.max(1, dataRowCount)).length * 8 + 18),
+    [dataRowCount],
+  )
   const totalWidth = useMemo(
     () => (headerCells.length > 0 ? widths.reduce((sum, w) => sum + w, 0) + gutterW : 0),
     [widths, gutterW, headerCells.length],
@@ -104,13 +105,10 @@ export function CsvTableView({
         <div className="csv-inner" style={{ width: totalWidth }}>
           {headerCells.length > 0 && (
             <div className="csv-head">
-              {/* 行号列（§2.3）：文件行号口径（与源码态 CM 行号一致）；sticky-left
-                  常驻——横向滚动行长数据时行号不丢（同 cm-gutters 先例） */}
-              <div
-                className="csv-hcell csv-gutter"
-                style={{ width: gutterW }}
-                title={t.csvLineNumber}
-              />
+              {/* 行号列（§2.3）：数据行序号（1 起，Excel/GitHub 惯例——用户反馈
+                  修订原「文件行号」口径）；悬浮 title 保留文件行号可交叉定位。
+                  sticky-left 常驻——横向滚动行长数据时行号不丢（同 cm-gutters） */}
+              <div className="csv-hcell csv-gutter" style={{ width: gutterW }} title={t.csvRowNo} />
               {/* 列渲染封顶（CSV_PREVIEW_MAX_COLS）：畸形宽记录不致 DOM 爆炸（§2.3） */}
               {headerCells.slice(0, CSV_PREVIEW_MAX_COLS).map((cell, i) => (
                 <div key={i} className="csv-hcell" style={{ width: widths[i] ?? 64 }} title={cell}>
@@ -122,9 +120,17 @@ export function CsvTableView({
           <div className="csv-body" style={{ height: dataRowCount * CSV_ROW_H }}>
             {windowRows.map((row, idx) => (
               <div key={first + idx} className="csv-row" style={{ top: (first + idx) * CSV_ROW_H }}>
-                {/* 行号 = 记录起始文件行号（startLines 与 rows 平行，首元素为表头） */}
-                <div className="csv-gutter" style={{ width: gutterW }}>
-                  {parsed.startLines[1 + first + idx] ?? ""}
+                {/* 行号 = 数据行序号（1 起）；title 带文件行号（startLines 平行
+                    数组，表头占首元素）——排序/筛选/空行跳变下仍可溯源文件位置 */}
+                <div
+                  className="csv-gutter"
+                  style={{ width: gutterW }}
+                  title={format(t.csvRowTitle, {
+                    row: first + idx + 1,
+                    line: parsed.startLines[1 + first + idx] ?? first + idx + 2,
+                  })}
+                >
+                  {first + idx + 1}
                 </div>
                 {/* ragged 行：多列表头/采样未覆盖的列用缺省宽度渲染（§2.2）；列渲染封顶 */}
                 {Array.from(

@@ -14,7 +14,8 @@ vi.mock("../app", () => ({
     t: {
       csvRowsMeta: "{rows} 行 × {cols} 列",
       csvTruncated: "文件较大，仅预览前 {rows} 行",
-      csvLineNumber: "文件行号（与源码态行号一致）",
+      csvRowNo: "行号",
+      csvRowTitle: "第 {row} 行 · 文件第 {line} 行",
     },
     locale: "zh" as const,
   }),
@@ -85,17 +86,19 @@ describe("CsvTableView 渲染", () => {
     expect(firstRowCells[1].textContent).toBe("甲")
   })
 
-  it("行号列：文件行号口径（表头行 1 起，数据行 2 起）+ 角头 title", () => {
+  it("行号列：数据行序号 1 起（悬浮 title 带文件行号）", () => {
     const { container } = render(
       <CsvTableView content={"id,name\n1,甲\n\n2,乙"} defaultDelimiter="," />,
     )
-    // 空行（文件行 3）跳过：两条数据记录的文件行号 2 与 4
+    // 空行（文件行 3）跳过：数据行序号连续 1、2；title 保留文件行号 2、4（溯源）
     const gutters = container.querySelectorAll(".csv-row .csv-gutter")
     expect(gutters).toHaveLength(2)
-    expect(gutters[0].textContent).toBe("2")
-    expect(gutters[1].textContent).toBe("4")
+    expect(gutters[0].textContent).toBe("1")
+    expect(gutters[1].textContent).toBe("2")
+    expect(gutters[0].getAttribute("title")).toBe("第 1 行 · 文件第 2 行")
+    expect(gutters[1].getAttribute("title")).toBe("第 2 行 · 文件第 4 行")
     const corner = container.querySelector(".csv-hcell.csv-gutter") as HTMLElement
-    expect(corner.getAttribute("title")).toBe("文件行号（与源码态行号一致）")
+    expect(corner.getAttribute("title")).toBe("行号")
   })
 
   it("窗口行数有界：超出可见 + overscan 的行不渲染（jsdom viewH=0）", () => {
@@ -169,11 +172,11 @@ describe("CsvTableView 渲染", () => {
       fireEvent.scroll(scroller)
     })
     expect(onScrollTop).toHaveBeenCalledWith(CSV_ROW_H * 200)
-    // 窗口移到 200 行附近：首行文本 = v(200-1-overscan)，行号 = 文件行（v(i) 在行 i+2）
+    // 窗口移到 200 行附近：首行文本 = v(200-1-overscan)，行号 = 数据行序号（first+1）
     const firstCell = container.querySelector(".csv-row .csv-cell") as HTMLElement
     expect(firstCell.textContent).toBe(`v${200 - 1 - CSV_OVERSCAN}`)
     const firstGutter = container.querySelector(".csv-row .csv-gutter") as HTMLElement
-    expect(firstGutter.textContent).toBe(String(191 + 2))
+    expect(firstGutter.textContent).toBe(String(191 + 1))
   })
 
   it("initialScrollTop：挂载恢复偏移且不回灌上报", () => {
