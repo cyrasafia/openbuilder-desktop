@@ -59,6 +59,7 @@ vi.mock("../app", () => ({
       // CSV 表格预览（design-csv-preview）
       csvRowsMeta: "{rows} 行 × {cols} 列",
       csvTruncated: "文件较大，仅预览前 {rows} 行",
+      csvLineNumber: "文件行号（与源码态行号一致）",
       // 页面内搜索（design-find-in-page）
       findPlaceholder: "查找…",
       findMatchCount: "{active}/{matches}",
@@ -559,11 +560,13 @@ describe("FileView CSV 表格预览（design-csv-preview）", () => {
     render(<FileView absolutePath="/repo/data.csv" />)
     expect(document.querySelector(".file-view.csv-view")).not.toBeNull()
     const head = document.querySelectorAll(".csv-hcell")
-    expect(head).toHaveLength(2)
-    expect(head[0].textContent).toBe("id")
-    expect(head[1].textContent).toBe("name")
+    expect(head).toHaveLength(3) // 角头（行号列）+ id + name
+    expect(head[1].textContent).toBe("id")
+    expect(head[2].textContent).toBe("name")
     // 虚拟窗口：201 行（含表头）只渲染 overscan 条（jsdom 无布局，viewH=0）
     expect(document.querySelectorAll(".csv-row").length).toBeLessThan(20)
+    // 行号列：数据从文件行 2 起
+    expect(document.querySelector(".csv-row .csv-gutter")?.textContent).toBe("2")
     expect(screen.getByText("200 行 × 2 列")).toBeTruthy()
   })
 
@@ -597,8 +600,8 @@ describe("FileView CSV 表格预览（design-csv-preview）", () => {
     fileContentsStub.set("/repo/eu.csv", { content: "a;b;c\n1;2;3" })
     render(<FileView absolutePath="/repo/eu.csv" />)
     const head = document.querySelectorAll(".csv-hcell")
-    expect(head).toHaveLength(3)
-    expect(head[1].textContent).toBe("b")
+    expect(head).toHaveLength(4) // 角头（行号列）+ a + b + c
+    expect(head[2].textContent).toBe("b")
   })
 
   it("CSV 被嗅探为二进制（含 NUL）→ 占位，同 md/html", () => {

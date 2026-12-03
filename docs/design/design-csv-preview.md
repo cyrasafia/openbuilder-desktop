@@ -53,6 +53,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 - **列渲染封顶 `CSV_PREVIEW_MAX_COLS = 1_000`**（评审增补）：行虚拟滚动只窗口化行、列不窗口化——表头与窗口行按此上限封顶渲染，畸形宽记录（一行数万分隔符）不致 DOM 爆炸；解析不做列截断（数据保真），宽度数组/`.csv-inner` 总宽同受此约束（超出列不渲染）。
 - **斑马纹不做**：虚拟窗口行进出，`nth-child` 奇偶随滚动变化会跳变——固定行底色 + 列分隔线承担可读性。
 - **首行 = 表头**（数据文件通行约定，RFC 4180 不定义表头——纯预览约定）；表头行计入行上限与「行 × 列」计数的行数从数据行起算（总行 −1）。
+- **行号列（2026-12-03 增补，用户诉求——修订 §3 原「不做」决策）**：行首 `.csv-gutter` 显示记录的**起始文件行号**（1-based，解析器产出 `startLines` 与 `rows` 平行）。口径依据：空行跳过与引号字段内换行使「数据行序 ≠ 文件行号」，数据行序号会产生误导（原「不做」的依据）；文件行号口径与源码态 CodeMirror 行号**严格一致**，可交叉定位（agent 说「看第 N 行」两态同指）。sticky-left 常驻（横向滚动行长数据时行号不丢，同 cm-gutters 先例：sticky 层 + 不透明底）+ `user-select: none`（复制不夹带行号）；角头为空表头单元格（title 说明口径）；列宽按最大行号位数自适应（mono 数字 8px/字 + 18，min 44——7px 低估会让右对齐起点溢出被硬裁）；层级：`.csv-row` 自建 stacking context（z0）关住行内 gutter z1，表头 z1 恒在其上（纵向滚动行从表头下穿过）。
 - **解析/宽度 memo**：`useMemo([content, defaultDelimiter])`——SSE emit 高频重渲染不重复付出 O(内容) 解析（同 htmlDoc/imageSrc 决策）。
 
 ### 2.4 FileView 集成（workspace.tsx）
@@ -72,7 +73,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 | 项 | 原因 |
 |---|---|
 | 编辑/保存/单元格写回 | 文件 Tab 是浏览语义（design-code-view 同决策） |
-| 行号列 | 空行跳过使数据行号 ≠ 文件行号，展示有误导性；定位走源码态 |
+| ~~行号列~~ 已做（2026-12-03 增补） | 用户诉求；原「数据行序 ≠ 文件行号有误导」的顾虑由**文件行号口径**解决（与源码态行号一致，见 §2.3） |
 | 斑马纹 | 虚拟窗口行进出致奇偶跳变（§2.3） |
 | 预览态页内查找（Ctrl+F） | 虚拟 DOM 不全，DOM 扫描语义错误（§2.4）；源码态有 CM 搜索兜底 |
 | CSV→类型推断/数字右对齐/列排序/筛选 | 电子表格软件的舒适区（PRINCIPLES 原则二不做大而全）；「读」的诉求由表格呈现满足，分析诉求走外部软件 |
@@ -85,11 +86,11 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 | 文件 | 变更 |
 |---|---|
 | `src/shared/file-kind.ts` | `isCsvPath` + `csvDefaultDelimiter`（§2.1） |
-| `src/renderer/src/components/csv-parse.ts` | 新：`parseCsv` / `detectCsvDelimiter` / `csvColumnWidths` / `CSV_PREVIEW_MAX_ROWS`（§2.2） |
-| `src/renderer/src/components/csv-table.tsx` | 新：`CsvTableView` + `csvVisibleRange` + `CSV_ROW_H`（§2.3） |
+| `src/renderer/src/components/csv-parse.ts` | 新：`parseCsv` / `detectCsvDelimiter` / `csvColumnWidths` / `CSV_PREVIEW_MAX_ROWS` / `CSV_PREVIEW_MAX_COLS`（§2.2） |
+| `src/renderer/src/components/csv-table.tsx` | 新：`CsvTableView` + `csvVisibleRange` + `CSV_ROW_H`（§2.3，含行号列 sticky-left） |
 | `src/renderer/src/components/workspace.tsx` | previewable 纳入 isCsv、容器类三分、预览态 CsvTableView 子分支（§2.4） |
-| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated`（zh + en） |
-| `src/renderer/src/styles/app.css` | `.file-view.csv-view` / `.csv-scroll` / `.csv-inner` / `.csv-head` / `.csv-row` / `.csv-cell` / `.csv-foot` |
+| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated` / `csvLineNumber`（zh + en） |
+| `src/renderer/src/styles/app.css` | `.file-view.csv-view` / `.csv-scroll` / `.csv-inner` / `.csv-head` / `.csv-row` / `.csv-cell` / `.csv-gutter` / `.csv-foot` |
 | `src/renderer/src/components/csv-parse.test.ts` | 新：RFC 4180 用例（引号/转义/嵌入换行/CRLF/BOM/空行/截断/嗅探/列宽） |
 | `src/renderer/src/components/csv-table.test.tsx` | 新：窗口纯函数 + 渲染冒烟（表头/窗口行/状态条/截断提示/滚动上报） |
 | `src/renderer/src/components/file-view.test.tsx` | CSV 分发（默认预览态表格 / 二态切换 / tsv 分隔符 / 分段显隐） |
@@ -115,3 +116,8 @@ reviewer 只读评审一轮：**无阻塞**，设计承诺逐条核对落地（R
 4. file-view 用例名超出断言范围 → 补预览态 `.csv-scroll` 滚动接线断言（`onScrollTop` → `setFileViewState`），用例名与断言对齐。
 
 「截断后不再扫描余量」的早退是纯性能属性（输出断言观察不到），评审确认靠 review 把关即可，不强求回归测试锚定。vitest 1670/1670、typecheck 双侧、build 全绿。
+
+## 7. 修订记录
+
+- **2026-12-03 行号列增补**（用户诉求，修订 §3 原「不做」决策）：解析器产出 `startLines`（记录起始文件行号，含引号字段内换行 CRLF 单行计数、空行跳过口径），行首 `.csv-gutter` 渲染文件行号——与源码态 CodeMirror 行号严格一致，可交叉定位；sticky-left 常驻 + `user-select: none`；角头空表头单元格带口径 title；列宽按最大行号位数自适应（min 44）。i18n 增 `csvLineNumber`。
+- **2026-12-03 行号列评审修订**（reviewer 一轮，解析逻辑推演无错，两项 major 修订）：① `.csv-row` 增 `z-index: 0` 自建 stacking context——原 gutter z1 逃逸出行容器（absolute 行无 stacking context）与表头 z1 同层竞争，DOM 序在后的行 gutter 纵向滚动时会盖在 sticky 表头上；② gutter 列宽单字 7px→8px（mono 数字 advance ≈7.8px，低估致 ≥4 位行号右对齐起点溢出被硬裁），公式改 `digits×8+18`，补宽度自适应用例锚定。待确认项：真机滚动一眼确认表头角区无行号残影（CSS 推演已给机制与修法，dev 起来顺手看）。vitest 1680/1680、typecheck 双侧全绿。

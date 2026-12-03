@@ -122,6 +122,7 @@ const zh = {
   // CSV 表格预览（design-csv-preview）
   csvRowsMeta: "{rows} 行 × {cols} 列",
   csvTruncated: "文件较大，仅预览前 {rows} 行",
+  csvLineNumber: "文件行号（与源码态行号一致）",
   // markdown 相对路径图片占位（design-markdown-preview §2.8）
   mdImageFailed: "图片加载失败",
   // 页面内搜索（design-find-in-page）
@@ -489,6 +490,7 @@ const en: typeof zh = {
   // CSV 表格预览（design-csv-preview）
   csvRowsMeta: "{rows} rows × {cols} cols",
   csvTruncated: "Large file — showing first {rows} rows",
+  csvLineNumber: "File line (matches source view)",
   mdImageFailed: "Failed to load image",
   findPlaceholder: "Find…",
   findMatchCount: "{active}/{matches}",

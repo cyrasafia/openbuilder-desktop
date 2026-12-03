@@ -139,6 +139,54 @@ describe("parseCsv 行上限", () => {
   })
 })
 
+describe("parseCsv startLines（文件行号口径，行号列）", () => {
+  it("常规记录：表头行 1 起，逐行递增", () => {
+    const { rows, startLines } = parseCsv("a,b\n1,2\n3,4", ",")
+    expect(startLines).toEqual([1, 2, 3])
+    expect(rows.length).toBe(startLines.length)
+  })
+
+  it("CRLF 同口径", () => {
+    const { startLines } = parseCsv("a,b\r\n1,2\r\n3,4", ",")
+    expect(startLines).toEqual([1, 2, 3])
+  })
+
+  it("空行跳过：后继记录行号跳过空行（不连续）", () => {
+    const { startLines } = parseCsv("a,b\n\n1,2\n\n\n3,4", ",")
+    expect(startLines).toEqual([1, 3, 6])
+  })
+
+  it("引号字段内换行：记录起始行号不变，后继记录跳过多行", () => {
+    const { rows, startLines } = parseCsv('"x\ny\nz",b\n1,2', ",")
+    expect(rows).toEqual([["x\ny\nz", "b"], ["1", "2"]])
+    expect(startLines).toEqual([1, 4])
+  })
+
+  it("引号字段内 CRLF 只计一行", () => {
+    const { rows, startLines } = parseCsv('"x\r\ny",b\n1,2', ",")
+    expect(rows[0]).toEqual(["x\r\ny", "b"])
+    expect(startLines).toEqual([1, 3])
+  })
+
+  it("仅表头 + 末尾无换行残余", () => {
+    expect(parseCsv("a,b", ",").startLines).toEqual([1])
+    expect(parseCsv("a,b\n1", ",").startLines).toEqual([1, 2])
+  })
+
+  it("空内容无行号", () => {
+    expect(parseCsv("", ",").startLines).toEqual([])
+  })
+
+  it("截断：startLines 与 rows 保持平行", () => {
+    const lines = ["h"]
+    for (let i = 0; i < CSV_PREVIEW_MAX_ROWS; i += 1) lines.push("r")
+    const { rows, startLines, truncated } = parseCsv(lines.join("\n") + "\nTAIL", ",")
+    expect(truncated).toBe(true)
+    expect(startLines.length).toBe(rows.length)
+    expect(startLines[startLines.length - 1]).toBe(CSV_PREVIEW_MAX_ROWS)
+  })
+})
+
 describe("csvColumnWidths", () => {
   it("按采样最大单元格宽 clamp 到 [64, 360]", () => {
     const rows = [["id", "name"], ["1", "ab"]]

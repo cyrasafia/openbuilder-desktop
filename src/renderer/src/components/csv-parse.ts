@@ -24,6 +24,12 @@ export const CSV_PREVIEW_MAX_COLS = 1_000
 export interface CsvParsed {
   /** rows[0] = 表头行（数据文件通行约定；RFC 4180 不定义表头——纯预览约定） */
   rows: string[][]
+  /**
+   * rows[i] 的起始文件行号（1-based，与 rows 平行）：空行跳过与引号字段内换行
+   * 使「数据行序 ≠ 文件行号」——行号取文件行号口径，与源码态 CodeMirror 行号
+   * 一致（design-csv-preview §2.3 行号列），可交叉定位。
+   */
+  startLines: number[]
   /** 达到行上限截断（解析停在完整记录边界） */
   truncated: boolean
 }
@@ -57,12 +63,16 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
   if (src.startsWith("\uFEFF")) src = src.slice(1)
   const delimiter = detectCsvDelimiter(src, defaultDelimiter)
   const rows: string[][] = []
+  const startLines: number[] = []
   let truncated = false
   let row: string[] = []
   let field = ""
   // 本行是否有任何字符（区分「空行」与「单个空字段的记录」）
   let fieldStarted = false
   let inQuotes = false
+  // 文件行计数与当前记录起始行（startLines 口径，§2.3 行号列）
+  let line = 1
+  let rowStart = 1
   const n = src.length
   let i = 0
   const endRecord = () => {
@@ -81,6 +91,7 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
       return
     }
     rows.push(row)
+    startLines.push(rowStart)
     row = []
     fieldStarted = false
   }
@@ -96,6 +107,19 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
         }
         inQuotes = false
         i += 1
+        continue
+      }
+      // 引号字段内的换行属字段内容：CRLF 一次计一行（字段字节原样保留）
+      if (ch === "\r" && src[i + 1] === "\n") {
+        field += "\r\n"
+        i += 2
+        line += 1
+        continue
+      }
+      if (ch === "\r" || ch === "\n") {
+        field += ch
+        i += 1
+        line += 1
         continue
       }
       field += ch
@@ -119,6 +143,8 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
       if (ch === "\r" && src[i + 1] === "\n") i += 1
       i += 1
       endRecord()
+      line += 1
+      rowStart = line
       continue
     }
     field += ch
@@ -129,7 +155,7 @@ export function parseCsv(content: string, defaultDelimiter: string): CsvParsed {
   if (field !== "" || fieldStarted || row.length > 0) {
     endRecord()
   }
-  return { rows, truncated }
+  return { rows, startLines, truncated }
 }
 
 /** 单字符像素宽近似（13px mono：latin/数字 ≈7px，CJK/全角 ≈13px，余字面取宽档） */

@@ -7,8 +7,9 @@
  * initialScrollTop 挂载一次性恢复（纯 DOM 同步布局，无需 CM 的 rAF 等待），
  * onScrollTop 上报 → FileView 落 fileViewStates（写入不 emit，高频）。
  *
- * 结构：.csv-scroll（双轴滚动）→ .csv-inner（显式宽度 = 列宽和）→ sticky 表头 +
- * absolute 窗口行（top = idx×ROW_H）；状态条 .csv-foot（行 × 列 + 截断提示）。
+ * 结构：.csv-scroll（双轴滚动）→ .csv-inner（显式宽度 = 行号列宽 + 列宽和）→
+ * sticky 表头（含行号角头）+ absolute 窗口行（top = idx×ROW_H，行首 .csv-gutter
+ * sticky-left 常驻）；状态条 .csv-foot（行 × 列 + 截断提示）。
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useI18n } from "../app"
@@ -55,9 +56,19 @@ export function CsvTableView({
   // （同 htmlDoc/imageSrc 决策）
   const parsed = useMemo(() => parseCsv(content, defaultDelimiter), [content, defaultDelimiter])
   const widths = useMemo(() => csvColumnWidths(parsed.rows), [parsed])
-  const totalWidth = useMemo(() => widths.reduce((sum, w) => sum + w, 0), [widths])
   const headerCells = parsed.rows[0] ?? []
   const dataRowCount = Math.max(0, parsed.rows.length - 1)
+  // 行号列宽自适应最大行号位数：mono 数字 advance ≈7.8px（13px mono 的常见
+  // 字体度量），按 8px/字 + padding 17 计——低估会让右对齐行号起点溢出被硬裁
+  // （text-overflow 只管末端），min 44 防一位数过窄（行号列评审 major 2）
+  const gutterW = useMemo(() => {
+    const last = parsed.startLines.length > 0 ? parsed.startLines[parsed.startLines.length - 1] : 1
+    return Math.max(44, String(last).length * 8 + 18)
+  }, [parsed])
+  const totalWidth = useMemo(
+    () => (headerCells.length > 0 ? widths.reduce((sum, w) => sum + w, 0) + gutterW : 0),
+    [widths, gutterW, headerCells.length],
+  )
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(initialScrollTop ?? 0)
@@ -93,6 +104,13 @@ export function CsvTableView({
         <div className="csv-inner" style={{ width: totalWidth }}>
           {headerCells.length > 0 && (
             <div className="csv-head">
+              {/* 行号列（§2.3）：文件行号口径（与源码态 CM 行号一致）；sticky-left
+                  常驻——横向滚动行长数据时行号不丢（同 cm-gutters 先例） */}
+              <div
+                className="csv-hcell csv-gutter"
+                style={{ width: gutterW }}
+                title={t.csvLineNumber}
+              />
               {/* 列渲染封顶（CSV_PREVIEW_MAX_COLS）：畸形宽记录不致 DOM 爆炸（§2.3） */}
               {headerCells.slice(0, CSV_PREVIEW_MAX_COLS).map((cell, i) => (
                 <div key={i} className="csv-hcell" style={{ width: widths[i] ?? 64 }} title={cell}>
@@ -104,6 +122,10 @@ export function CsvTableView({
           <div className="csv-body" style={{ height: dataRowCount * CSV_ROW_H }}>
             {windowRows.map((row, idx) => (
               <div key={first + idx} className="csv-row" style={{ top: (first + idx) * CSV_ROW_H }}>
+                {/* 行号 = 记录起始文件行号（startLines 与 rows 平行，首元素为表头） */}
+                <div className="csv-gutter" style={{ width: gutterW }}>
+                  {parsed.startLines[1 + first + idx] ?? ""}
+                </div>
                 {/* ragged 行：多列表头/采样未覆盖的列用缺省宽度渲染（§2.2）；列渲染封顶 */}
                 {Array.from(
                   { length: Math.min(Math.max(widths.length, row.length), CSV_PREVIEW_MAX_COLS) },

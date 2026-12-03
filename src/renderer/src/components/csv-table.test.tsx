@@ -14,6 +14,7 @@ vi.mock("../app", () => ({
     t: {
       csvRowsMeta: "{rows} 行 × {cols} 列",
       csvTruncated: "文件较大，仅预览前 {rows} 行",
+      csvLineNumber: "文件行号（与源码态行号一致）",
     },
     locale: "zh" as const,
   }),
@@ -72,15 +73,29 @@ describe("CsvTableView 渲染", () => {
       <CsvTableView content={"id,name\n1,甲\n2,乙\n3,丙"} defaultDelimiter="," />,
     )
     const headCells = container.querySelectorAll(".csv-hcell")
-    expect(headCells).toHaveLength(2)
-    expect(headCells[0].textContent).toBe("id")
-    expect(headCells[1].textContent).toBe("name")
+    expect(headCells).toHaveLength(3) // 角头（行号列）+ id + name
+    expect(headCells[0].className).toContain("csv-gutter")
+    expect(headCells[1].textContent).toBe("id")
+    expect(headCells[2].textContent).toBe("name")
     expect(screen.getByText("3 行 × 2 列")).toBeTruthy()
     // 小表全量渲染（窗口数 ≥ 行数）；单元格文本对位
     expect(container.querySelectorAll(".csv-row")).toHaveLength(3)
     const firstRowCells = container.querySelectorAll(".csv-row")[0].querySelectorAll(".csv-cell")
     expect(firstRowCells[0].textContent).toBe("1")
     expect(firstRowCells[1].textContent).toBe("甲")
+  })
+
+  it("行号列：文件行号口径（表头行 1 起，数据行 2 起）+ 角头 title", () => {
+    const { container } = render(
+      <CsvTableView content={"id,name\n1,甲\n\n2,乙"} defaultDelimiter="," />,
+    )
+    // 空行（文件行 3）跳过：两条数据记录的文件行号 2 与 4
+    const gutters = container.querySelectorAll(".csv-row .csv-gutter")
+    expect(gutters).toHaveLength(2)
+    expect(gutters[0].textContent).toBe("2")
+    expect(gutters[1].textContent).toBe("4")
+    const corner = container.querySelector(".csv-hcell.csv-gutter") as HTMLElement
+    expect(corner.getAttribute("title")).toBe("文件行号（与源码态行号一致）")
   })
 
   it("窗口行数有界：超出可见 + overscan 的行不渲染（jsdom viewH=0）", () => {
@@ -96,11 +111,28 @@ describe("CsvTableView 渲染", () => {
     const { container } = render(
       <CsvTableView content={wide.join(",") + "\n" + wide.join(",")} defaultDelimiter="," />,
     )
-    // 表头与窗口行单元格数均封顶
-    expect(container.querySelectorAll(".csv-hcell")).toHaveLength(CSV_PREVIEW_MAX_COLS)
+    // 表头与窗口行单元格数均封顶（角头行号列另计）
+    expect(container.querySelectorAll(".csv-hcell:not(.csv-gutter)")).toHaveLength(
+      CSV_PREVIEW_MAX_COLS,
+    )
     expect(container.querySelectorAll(".csv-row")[0].querySelectorAll(".csv-cell")).toHaveLength(
       CSV_PREVIEW_MAX_COLS,
     )
+  })
+
+  it("行号列宽随最大行号位数自适应（mono 数字 8px/字 + 18，min 44）", () => {
+    // 少位数：1 位 = 26px → 下限 44
+    const { container } = render(<CsvTableView content={"id\n1"} defaultDelimiter="," />)
+    const corner = container.querySelector(".csv-hcell.csv-gutter") as HTMLElement
+    expect(corner.style.width).toBe("44px")
+    // ≥4 位（1000+ 行）：4×8+18 = 50——字宽低估会被右对齐起点硬裁（评审 major 2）
+    const lines = ["h"]
+    for (let i = 0; i < 1000; i += 1) lines.push("r")
+    const { container: c2 } = render(
+      <CsvTableView content={lines.join("\n")} defaultDelimiter="," />,
+    )
+    const corner2 = c2.querySelector(".csv-hcell.csv-gutter") as HTMLElement
+    expect(corner2.style.width).toBe("50px")
   })
 
   it("截断提示（超 CSV_PREVIEW_MAX_ROWS）", () => {
@@ -137,9 +169,11 @@ describe("CsvTableView 渲染", () => {
       fireEvent.scroll(scroller)
     })
     expect(onScrollTop).toHaveBeenCalledWith(CSV_ROW_H * 200)
-    // 窗口移到 200 行附近：首行文本 = v(200-1-overscan)
+    // 窗口移到 200 行附近：首行文本 = v(200-1-overscan)，行号 = 文件行（v(i) 在行 i+2）
     const firstCell = container.querySelector(".csv-row .csv-cell") as HTMLElement
     expect(firstCell.textContent).toBe(`v${200 - 1 - CSV_OVERSCAN}`)
+    const firstGutter = container.querySelector(".csv-row .csv-gutter") as HTMLElement
+    expect(firstGutter.textContent).toBe(String(191 + 2))
   })
 
   it("initialScrollTop：挂载恢复偏移且不回灌上报", () => {

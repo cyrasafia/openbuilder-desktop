@@ -2525,7 +2525,8 @@
 }
 
 .csv-hcell,
-.csv-cell {
+.csv-cell,
+.csv-gutter {
   flex: none;
   height: var(--row-list);
   line-height: var(--row-list);
@@ -2546,6 +2547,29 @@
 .csv-row {
   position: absolute;
   left: 0;
+  /* 自建 stacking context（z0）：关住行内 gutter 的 z1（否则逃逸到与表头
+     同层竞争，DOM 序在后的行 gutter 会盖在 sticky 表头上——行号列评审
+     major 1）；行整体 z0 仍低于表头 z1，纵向滚动行从表头下穿过 */
+  z-index: 0;
+}
+
+/* 行号列（design-csv-preview §2.3）：文件行号口径（与源码态 CM 行号一致）。
+ * sticky-left 常驻——横向滚动时行号不丢（同 cm-gutters：sticky 层 + 不透明底，
+ * 长数据从其下穿过）；数字右对齐、弱色、不入选区（复制不夹带行号） */
+.csv-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--outline);
+  text-align: right;
+  user-select: none;
+}
+
+/* 表头行号角头：同 sticky-left，不透明底与表头一致（表头行整体 sticky top，
+ * z-index 已高于数据行；角头在本行内再压过横向滑动的其余表头单元格） */
+.csv-hcell.csv-gutter {
+  background: var(--surface-container);
 }
 
 /* 斑马纹不做：虚拟窗口行进出致 nth-child 奇偶随滚动跳变（design-csv-preview §3） */
