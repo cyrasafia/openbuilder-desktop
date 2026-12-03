@@ -73,7 +73,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 | 项 | 原因 |
 |---|---|
 | 编辑/保存/单元格写回 | 文件 Tab 是浏览语义（design-code-view 同决策） |
-| ~~行号列~~ 已做（2026-12-03 增补） | 用户诉求；原「数据行序 ≠ 文件行号有误导」的顾虑由**文件行号口径**解决（与源码态行号一致，见 §2.3） |
+| ~~行号列~~ 已做（2026-12-03 增补） | 用户诉求；原「数据行序 ≠ 文件行号有误导」的顾虑由悬浮 title 保留文件行号化解（展示口径 = 数据行序号，见 §2.3） |
 | 斑马纹 | 虚拟窗口行进出致奇偶跳变（§2.3） |
 | 预览态页内查找（Ctrl+F） | 虚拟 DOM 不全，DOM 扫描语义错误（§2.4）；源码态有 CM 搜索兜底 |
 | CSV→类型推断/数字右对齐/列排序/筛选 | 电子表格软件的舒适区（PRINCIPLES 原则二不做大而全）；「读」的诉求由表格呈现满足，分析诉求走外部软件 |
@@ -89,7 +89,7 @@ PRINCIPLES 功能取向 #3（非纯编码 → 各种文件格式平权）：CSV 
 | `src/renderer/src/components/csv-parse.ts` | 新：`parseCsv` / `detectCsvDelimiter` / `csvColumnWidths` / `CSV_PREVIEW_MAX_ROWS` / `CSV_PREVIEW_MAX_COLS`（§2.2） |
 | `src/renderer/src/components/csv-table.tsx` | 新：`CsvTableView` + `csvVisibleRange` + `CSV_ROW_H`（§2.3，含行号列 sticky-left） |
 | `src/renderer/src/components/workspace.tsx` | previewable 纳入 isCsv、容器类三分、预览态 CsvTableView 子分支（§2.4） |
-| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated` / `csvLineNumber`（zh + en） |
+| `src/renderer/src/i18n/index.ts` | `csvRowsMeta` / `csvTruncated` / `csvRowNo` / `csvRowTitle`（zh + en） |
 | `src/renderer/src/styles/app.css` | `.file-view.csv-view` / `.csv-scroll` / `.csv-inner` / `.csv-head` / `.csv-row` / `.csv-cell` / `.csv-gutter` / `.csv-foot` |
 | `src/renderer/src/components/csv-parse.test.ts` | 新：RFC 4180 用例（引号/转义/嵌入换行/CRLF/BOM/空行/截断/嗅探/列宽） |
 | `src/renderer/src/components/csv-table.test.tsx` | 新：窗口纯函数 + 渲染冒烟（表头/窗口行/状态条/截断提示/滚动上报） |
