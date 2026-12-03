@@ -45,7 +45,7 @@ import type { Catalog } from "../i18n"
 import { filterRevertedEntries, type ChatEntry } from "@shared/message-merge"
 import { extractErrorMessage, extractRetryMessage, isAbortError } from "@shared/message-error"
 import { fileUrlOf } from "@shared/file-url"
-import { isPdfPath } from "@shared/file-kind"
+import { csvDefaultDelimiter, isCsvPath, isPdfPath } from "@shared/file-kind"
 import { toolChildSessionId, type BackgroundTask, type SessionNotice } from "@shared/session-notices"
 import type {
   CommandInfo,
@@ -78,6 +78,7 @@ import { createPortal } from "react-dom"
 import { ModelSwitcherBar } from "./model-switcher"
 import { CodeView } from "./code-view"
 import { buildHtmlPreviewDocument } from "./html-preview"
+import { CsvTableView } from "./csv-table"
 import { openSearchPanel } from "@codemirror/search"
 import type { EditorView } from "@codemirror/view"
 import { collectHeadings, MdToc, type TocHeading } from "./md-toc"
@@ -4914,9 +4915,12 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
   const cached = store.fileContents.get(absolutePath)
   const isMarkdown = isMarkdownPath(absolutePath)
   const isHtml = isHtmlPath(absolutePath)
+  const isCsv = isCsvPath(absolutePath)
   const isImage = isImagePath(absolutePath)
   const isPdf = isPdfPath(absolutePath)
-  const previewable = isMarkdown || isHtml
+  // CSV 表格预览（design-csv-preview §2.4）：纳入 previewable 复用二态骨架
+  // （默认预览态 + 工具条分段 + 模式按路径记忆）
+  const previewable = isMarkdown || isHtml || isCsv
   // CSP 注入是 O(n) 扫描 + 拼接，只在内容变化时重算（SSE emit 重渲染不重复付出，
   // 同 imageSrc/mdFrontMatter 决策）
   const htmlDoc = useMemo(
@@ -5196,7 +5200,7 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
     // ——捕获写入不 emit（§2.2）
     content = (
       <div
-        className={"file-view" + (isHtml ? " html-view" : " code-view")}
+        className={"file-view" + (isHtml ? " html-view" : isCsv ? " csv-view" : " code-view")}
         ref={fileScrollRef}
         onScroll={(e) => store.setFileViewState(absolutePath, { mode, top: e.currentTarget.scrollTop })}
       >
@@ -5232,6 +5236,16 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={htmlDoc}
+          />
+        )}
+        {cached && !cached.error && mode === "preview" && isCsv && (
+          // CSV 表格预览（design-csv-preview §2.4）：组件自管滚动（外层不滚，
+          // fileScrollRef 在此为 no-op 宿主），滚动恢复/上报同 CodeView 契约
+          <CsvTableView
+            content={cached.content}
+            defaultDelimiter={csvDefaultDelimiter(absolutePath)}
+            initialScrollTop={pendingScroll.current ?? undefined}
+            onScrollTop={(top) => store.setFileViewState(absolutePath, { mode, top })}
           />
         )}
         {cached && !cached.error && mode === "source" && (

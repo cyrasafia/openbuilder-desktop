@@ -2474,6 +2474,131 @@
   background: var(--surface-container-lowest);
 }
 
+/* ---------- CSV 表格预览（design-csv-preview §2.3） ----------
+ * 外层不滚不出血（同 html-view）：滚动 = .csv-scroll 自管双轴（行虚拟化窗口，
+ * 行高 CSV_ROW_H=30px 对齐 --row-list 行密度单一来源）；源码态同用此容器
+ * （CM 内滚自管） */
+.file-view.csv-view {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.csv-scroll {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  /* 窗口化行进出自不改变总高（.csv-body 显式 height），锚定无从触发；防御性
+   * 对齐 .file-view（design-tab-state-memory §2.2：偏移按绝对 scrollTop 记忆/恢复） */
+  overflow-anchor: none;
+}
+
+.csv-inner {
+  position: relative;
+  min-width: 100%;
+}
+
+.csv-body {
+  position: relative;
+}
+
+.csv-head,
+.csv-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.csv-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* 行高单一来源 --row-list（30px）：TS 侧 CSV_ROW_H 与此对齐（组件窗口公式
+   * 用数像素值，tokens 是唯一权威——改 token 须同步 csv-table.tsx 常量） */
+  height: var(--row-list);
+  /* 不透明底：纵向滚动时数据行从表头下穿过（同 cm-gutters 决策） */
+  background: var(--surface-container);
+  border-bottom: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-weight: var(--weight-semibold);
+}
+
+.csv-hcell,
+.csv-cell,
+.csv-gutter {
+  flex: none;
+  height: var(--row-list);
+  line-height: var(--row-list);
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  /* 列分隔线：末列不豁免——末列 border-right 兼任表格右缘竖线（用户反馈
+   * 2026-12-03；每行总宽 = 角头 + Σ列宽恒等，右缘线逐行连续对齐） */
+  border-right: 1px solid var(--outline-variant);
+}
+
+/* 行间框线（用户反馈 2026-12-03）：数据单元格补横向线，与列分隔线成完整网格。
+ * border 在单元格 30px band 内（border-box），top=idx×ROW_H 窗口几何不变；
+ * gutter 一并绘制（不透明底才不会挡住本行线）。角头不带（表头已有 border-bottom） */
+.csv-cell,
+.csv-row .csv-gutter {
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.csv-row {
+  position: absolute;
+  left: 0;
+  /* 自建 stacking context（z0）：关住行内 gutter 的 z1（否则逃逸到与表头
+     同层竞争，DOM 序在后的行 gutter 会盖在 sticky 表头上——行号列评审
+     major 1）；行整体 z0 仍低于表头 z1，纵向滚动行从表头下穿过 */
+  z-index: 0;
+}
+
+/* 行号列（design-csv-preview §2.3）：文件行号口径（与源码态 CM 行号一致）。
+ * sticky-left 常驻——横向滚动时行号不丢（同 cm-gutters：sticky 层 + 不透明底，
+ * 长数据从其下穿过）；数字右对齐、弱色、不入选区（复制不夹带行号） */
+.csv-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--outline);
+  text-align: right;
+  user-select: none;
+}
+
+/* 表头行号角头：同 sticky-left，不透明底与表头一致（表头行整体 sticky top，
+ * z-index 已高于数据行；角头在本行内再压过横向滑动的其余表头单元格）。
+ * 自带底线：角头高 30px 溢出表头内容区 1px（.csv-head 30px 含 1px 底线），
+ * 不透明底会盖住表头行的 border-bottom（子内容绘制在父边框之上）——其余
+ * 表头格透明底透出该线，角头须自绘对齐（用户真机反馈 2026-12-03） */
+.csv-hcell.csv-gutter {
+  background: var(--surface-container);
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+/* 斑马纹不做：虚拟窗口行进出致 nth-child 奇偶随滚动跳变（design-csv-preview §3） */
+
+.csv-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--control-h);
+  padding: 0 12px;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--outline);
+  font-size: var(--text-xs);
+}
+
+.csv-foot-note {
+  color: var(--on-surface-variant);
+}
+
 .code-view-host,
 .code-view-host .cm-editor {
   height: 100%;

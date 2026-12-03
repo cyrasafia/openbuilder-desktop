@@ -56,6 +56,11 @@ vi.mock("../app", () => ({
       imageZoomToggle: "切换缩放",
       imageDecodeFailed: "图片解码失败",
       mdImageFailed: "图片加载失败",
+      // CSV 表格预览（design-csv-preview）
+      csvRowsMeta: "{rows} 行 × {cols} 列",
+      csvTruncated: "文件较大，仅预览前 {rows} 行",
+      csvRowNo: "行号",
+      csvRowTitle: "第 {row} 行 · 文件第 {line} 行",
       // 页面内搜索（design-find-in-page）
       findPlaceholder: "查找…",
       findMatchCount: "{active}/{matches}",
@@ -545,6 +550,97 @@ describe("FileView markdown 预览", () => {
     const img = document.querySelector(".file-md img") as HTMLImageElement
     // 预重写跳过（扩展名闸门）→ streamdown 默认 harden 把 ./ 折叠为根绝对字面
     expect(img.getAttribute("src")).toBe("/notes.txt")
+  })
+})
+
+describe("FileView CSV 表格预览（design-csv-preview）", () => {
+  it(".csv 默认表格预览：sticky 表头 + 数据行 + 状态条 meta；窗口行数有界", () => {
+    const rows: string[] = ["id,name"]
+    for (let i = 0; i < 200; i += 1) rows.push(`${i},名${i}`)
+    fileContentsStub.set("/repo/data.csv", { content: rows.join("\n") })
+    render(<FileView absolutePath="/repo/data.csv" />)
+    expect(document.querySelector(".file-view.csv-view")).not.toBeNull()
+    const head = document.querySelectorAll(".csv-hcell")
+    expect(head).toHaveLength(3) // 角头（行号列）+ id + name
+    expect(head[1].textContent).toBe("id")
+    expect(head[2].textContent).toBe("name")
+    // 虚拟窗口：201 行（含表头）只渲染 overscan 条（jsdom 无布局，viewH=0）
+    expect(document.querySelectorAll(".csv-row").length).toBeLessThan(20)
+    // 行号列：数据行序号从 1 起
+    expect(document.querySelector(".csv-row .csv-gutter")?.textContent).toBe("1")
+    expect(screen.getByText("200 行 × 2 列")).toBeTruthy()
+  })
+
+  it("工具条二态：切源码为代码视图（原文），切回预览表格恢复", () => {
+    fileContentsStub.set("/repo/data.csv", { content: "a,b\n1,2" })
+    render(<FileView absolutePath="/repo/data.csv" />)
+    expect(document.querySelector(".csv-view")).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "源码" }))
+    expect(document.querySelector(".cm-content")?.textContent).toContain("a,b")
+    fireEvent.click(screen.getByRole("button", { name: "预览" }))
+    expect(document.querySelector(".csv-hcell")).not.toBeNull()
+    expect(fileViewStateStub.get("/repo/data.csv")).toEqual({ mode: "preview", top: 0 })
+  })
+
+  it(".tsv 按 Tab 分列；大小写不敏感（.CSV）", () => {
+    fileContentsStub.set("/repo/data.tsv", { content: "a\tb\n1\t2" })
+    const { unmount } = render(<FileView absolutePath="/repo/data.tsv" />)
+    let cells = document.querySelectorAll(".csv-row .csv-cell")
+    expect(cells[0].textContent).toBe("1")
+    expect(cells[1].textContent).toBe("2")
+    unmount()
+
+    fileContentsStub.set("/repo/UP.CSV", { content: "x,y\n9,8" })
+    render(<FileView absolutePath="/repo/UP.CSV" />)
+    expect(document.querySelector(".csv-hcell")).not.toBeNull()
+    cells = document.querySelectorAll(".csv-row .csv-cell")
+    expect(cells[0].textContent).toBe("9")
+  })
+
+  it("分号分隔（欧洲 Excel）经首行嗅探分列", () => {
+    fileContentsStub.set("/repo/eu.csv", { content: "a;b;c\n1;2;3" })
+    render(<FileView absolutePath="/repo/eu.csv" />)
+    const head = document.querySelectorAll(".csv-hcell")
+    expect(head).toHaveLength(4) // 角头（行号列）+ a + b + c
+    expect(head[2].textContent).toBe("b")
+  })
+
+  it("CSV 被嗅探为二进制（含 NUL）→ 占位，同 md/html", () => {
+    fileContentsStub.set("/repo/bad.csv", { content: "", binary: true })
+    render(<FileView absolutePath="/repo/bad.csv" />)
+    expect(document.querySelector(".file-binary")).not.toBeNull()
+    expect(screen.getByText("二进制文件，暂不支持预览")).toBeTruthy()
+  })
+
+  it("滚动上报落 store：源码态走 CM 内滚、预览态经组件 onScrollTop 接线", () => {
+    fileContentsStub.set("/repo/data.csv", { content: "a,b\n1,2" })
+    render(<FileView absolutePath="/repo/data.csv" />)
+    fireEvent.click(screen.getByRole("button", { name: "源码" }))
+    const scroller = document.querySelector(".cm-scroller") as HTMLElement
+    scroller.scrollTop = 120
+    fireEvent.scroll(scroller)
+    expect(fileViewStateStub.get("/repo/data.csv")).toEqual({ mode: "source", top: 120 })
+
+    // 预览态：.csv-scroll 滚动经组件 onScrollTop → setFileViewState（FileView 接线）
+    fireEvent.click(screen.getByRole("button", { name: "预览" }))
+    const csvScroller = document.querySelector(".csv-scroll") as HTMLElement
+    csvScroller.scrollTop = 60
+    fireEvent.scroll(csvScroller)
+    expect(fileViewStateStub.get("/repo/data.csv")).toEqual({ mode: "preview", top: 60 })
+  })
+
+  it("状态记忆（§2.2）：挂载恢复预览模式（表格直出）", () => {
+    fileContentsStub.set("/repo/mem.csv", { content: "a,b\n1,2" })
+    fileViewStateStub.set("/repo/mem.csv", { mode: "preview", top: 0 })
+    render(<FileView absolutePath="/repo/mem.csv" />)
+    expect(document.querySelector(".csv-hcell")).not.toBeNull()
+  })
+
+  it("非 csv/tsv 扩展不识别：.tsv 变体之外（如 .csvx）走代码视图无分段", () => {
+    fileContentsStub.set("/repo/data.csvx", { content: "a,b" })
+    render(<FileView absolutePath="/repo/data.csvx" />)
+    expect(document.querySelector(".cm-content")).not.toBeNull()
+    expect(document.querySelector(".ms-segmented")).toBeNull()
   })
 })
 
