@@ -5244,6 +5244,7 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
           <CsvTableView
             content={cached.content}
             defaultDelimiter={csvDefaultDelimiter(absolutePath)}
+            cacheKey={absolutePath}
             initialScrollTop={pendingScroll.current ?? undefined}
             onScrollTop={(top) => store.setFileViewState(absolutePath, { mode, top })}
           />

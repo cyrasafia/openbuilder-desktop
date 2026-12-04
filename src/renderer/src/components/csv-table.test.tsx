@@ -1,13 +1,20 @@
 /**
  * CSV 表格预览测试（design-csv-preview §2.3）：窗口纯函数 csvVisibleRange
  * （jsdom 无布局，窗口逻辑独立导出可测）+ 渲染冒烟（sticky 表头/窗口行数有界/
- * 状态条 meta/截断提示/滚动上报）。
+ * 状态条 meta/截断提示/滚动上报）+ 列宽拖拽 + 解析缓存（design-file-cache-revalidate
+ * §2.4——parseCsv 经 vi.mock 包装真实实现计数）。
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS } from "./csv-parse"
+import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS, parseCsv } from "./csv-parse"
 import { CSV_OVERSCAN, CSV_ROW_H, CsvTableView, csvVisibleRange } from "./csv-table"
 import { ResizeObserverStub } from "./resize-observer-stub"
+
+// parseCsv 包装真实实现（计数观察解析缓存命中）；其余导出原样透传
+vi.mock("./csv-parse", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./csv-parse")>()
+  return { ...actual, parseCsv: vi.fn(actual.parseCsv) }
+})
 
 vi.mock("../app", () => ({
   useI18n: () => ({
@@ -307,5 +314,49 @@ describe("CsvTableView 列宽拖拽（design-csv-preview §2.3 列宽拖拽）",
     // 字符串不处理 \n 转义，裸属性会变单行字面量）
     const { container } = render(<CsvTableView content={"id,name\n1,2,3"} defaultDelimiter="," />)
     expect(container.querySelectorAll(".csv-resizer")).toHaveLength(2)
+  })
+})
+
+describe("CSV 解析缓存（design-file-cache-revalidate §2.4）", () => {
+  beforeEach(() => {
+    vi.mocked(parseCsv).mockClear()
+  })
+
+  it("同 cacheKey + 同 content 重复挂载：parseCsv 只跑一次（切 Tab 重挂载即时渲染）", () => {
+    const a = render(<CsvTableView content={"a,b\n1,2"} defaultDelimiter="," cacheKey="/x/a.csv" />)
+    const b = render(<CsvTableView content={"a,b\n1,2"} defaultDelimiter="," cacheKey="/x/a.csv" />)
+    expect(parseCsv).toHaveBeenCalledTimes(1)
+    // 渲染结果与直解析一致（缓存命中的是同一条 parsed）
+    for (const { container } of [a, b]) {
+      expect(container.querySelectorAll(".csv-row")).toHaveLength(1)
+    }
+    a.unmount()
+    b.unmount()
+  })
+
+  it("内容变化（引用断开）：重解析并覆盖缓存", () => {
+    const { rerender } = render(<CsvTableView content={"a,b\n1,2"} defaultDelimiter="," cacheKey="/x/b.csv" />)
+    rerender(<CsvTableView content={"a,b\n3,4\n5,6"} defaultDelimiter="," cacheKey="/x/b.csv" />)
+    expect(parseCsv).toHaveBeenCalledTimes(2)
+    expect(screen.getByText("2 行 × 2 列")).toBeTruthy()
+  })
+
+  it("无 cacheKey：行为同旧，每次挂载都解析（缓存不介入）", () => {
+    const a = render(<CsvTableView content={"a,b\n1,2"} defaultDelimiter="," />)
+    const b = render(<CsvTableView content={"a,b\n1,2"} defaultDelimiter="," />)
+    expect(parseCsv).toHaveBeenCalledTimes(2)
+    a.unmount()
+    b.unmount()
+  })
+
+  it("LRU 上限：超出逐出最旧键，重挂载被逐出的文件重新解析", () => {
+    const mk = (p: string, v: string) =>
+      render(<CsvTableView content={`a,b\n${v},2`} defaultDelimiter="," cacheKey={p} />)
+    // 上限 3：装满 4 个键 → a.csv 被逐出
+    const views = [mk("/y/a.csv", "1"), mk("/y/b.csv", "1"), mk("/y/c.csv", "1"), mk("/y/d.csv", "1")]
+    const reA = mk("/y/a.csv", "1")
+    // 4 次首挂载各解析一次 + a.csv 被逐出后重挂载再解析 = 5；b/c/d 重挂载走缓存
+    expect(parseCsv).toHaveBeenCalledTimes(5)
+    for (const v of [...views, reA]) v.unmount()
   })
 })

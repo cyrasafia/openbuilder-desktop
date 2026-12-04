@@ -22,7 +22,7 @@ import {
 } from "react"
 import { useI18n } from "../app"
 import { format } from "../i18n"
-import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS, csvColumnWidths, parseCsv } from "./csv-parse"
+import { CSV_PREVIEW_MAX_COLS, CSV_PREVIEW_MAX_ROWS, csvColumnWidths, parseCsv, type CsvParsed } from "./csv-parse"
 
 /** 行高（30px）：镜像 tokens --row-list 的行密度单一来源（CSS 侧用
  * var(--row-list)，本常量供窗口公式——改 token 须同步此值） */
@@ -35,6 +35,51 @@ export const CSV_OVERSCAN = 8
  *  看全；1600 防千列表把 inner 总宽拖飞（拖出横向滚动失控量级） */
 const CSV_COL_DRAG_MIN = 64
 const CSV_COL_DRAG_MAX = 1600
+
+/**
+ * 解析缓存（design-file-cache-revalidate §2.4）：切 Tab 重挂载/切回时跳过重复
+ * parseCsv——大文件主线程 ~0.6s 阻塞（实测 41.7MB/40 万行 573–1007ms），解析
+ * 结果（rows 数组）此前挂在组件 useMemo 上，重挂载必重付。命中条件 = content
+ * 字符串**引用相等** + 分隔符相同——store 缓存条目在内容未变时（304 条件重拉/
+ * 无重拉）保持同一字符串对象，内容一变（重拉 200 落地替换条目）引用即断，
+ * **缓存自失效，无需显式失效钩子**。LRU 上限防大文件解析产物（10 万行 rows，
+ * 数十 MB）多文件驻留失控。cacheKey 缺省 = 行为同旧（永远重新解析）。
+ */
+const CSV_PARSE_CACHE_MAX = 3
+const csvParsedCache = new Map<
+  string,
+  { content: string; delimiter: string; parsed: CsvParsed }
+>()
+
+function csvParsedCached(
+  cacheKey: string | undefined,
+  content: string,
+  delimiter: string,
+): CsvParsed | undefined {
+  if (!cacheKey) return undefined
+  const hit = csvParsedCache.get(cacheKey)
+  if (!hit || hit.content !== content || hit.delimiter !== delimiter) return undefined
+  // LRU 刷新：delete+set 移到队尾（Map 迭代序 = 插入序）
+  csvParsedCache.delete(cacheKey)
+  csvParsedCache.set(cacheKey, hit)
+  return hit.parsed
+}
+
+function csvParsedCacheStore(
+  cacheKey: string | undefined,
+  content: string,
+  delimiter: string,
+  parsed: CsvParsed,
+): void {
+  if (!cacheKey) return
+  csvParsedCache.delete(cacheKey)
+  csvParsedCache.set(cacheKey, { content, delimiter, parsed })
+  while (csvParsedCache.size > CSV_PARSE_CACHE_MAX) {
+    const oldest = csvParsedCache.keys().next().value
+    if (oldest === undefined) break
+    csvParsedCache.delete(oldest)
+  }
+}
 
 /**
  * 可见行窗口纯函数（独立导出可单测——jsdom 无布局）：scrollTop 含 sticky 表头
@@ -57,6 +102,7 @@ export function CsvTableView({
   defaultDelimiter,
   initialScrollTop,
   onScrollTop,
+  cacheKey,
 }: {
   content: string
   defaultDelimiter: string
@@ -64,11 +110,20 @@ export function CsvTableView({
   initialScrollTop?: number
   /** 滚动偏移上报（上层落 store；高频，上层写入不得触发重渲染） */
   onScrollTop?: (top: number) => void
+  /** 解析缓存键（design-file-cache-revalidate §2.4）：FileView 传 absolutePath；
+   *  命中 = 同键 + content 引用相等 + 分隔符相同 → 跳过 parseCsv（重挂载即时渲染） */
+  cacheKey?: string
 }) {
   const { t } = useI18n()
   // 解析/列宽按内容 memo：SSE emit 高频重渲染不重复付出 O(内容) 解析
-  // （同 htmlDoc/imageSrc 决策）
-  const parsed = useMemo(() => parseCsv(content, defaultDelimiter), [content, defaultDelimiter])
+  // （同 htmlDoc/imageSrc 决策）；重挂载场景经模块级解析缓存跳过（cacheKey 命中）
+  const parsed = useMemo(() => {
+    const hit = csvParsedCached(cacheKey, content, defaultDelimiter)
+    if (hit) return hit
+    const fresh = parseCsv(content, defaultDelimiter)
+    csvParsedCacheStore(cacheKey, content, defaultDelimiter, fresh)
+    return fresh
+  }, [content, defaultDelimiter, cacheKey])
   const widths = useMemo(() => csvColumnWidths(parsed.rows), [parsed])
   // 手动列宽（design-csv-preview §2.3 列宽拖拽）：组件内态按列索引覆盖估算宽——
   // 不落盘（fileViewStates 不扩，Keep Lean）：切模式/关 Tab 回估算宽，与「模式
