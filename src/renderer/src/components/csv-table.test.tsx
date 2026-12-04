@@ -360,3 +360,177 @@ describe("CSV 解析缓存（design-file-cache-revalidate §2.4）", () => {
     for (const v of [...views, reA]) v.unmount()
   })
 })
+
+describe("区域选择与复制（design-csv-preview §2.3 区域选择）", () => {
+  /** 两列各 64px、gutter 44、行高 30；jsdom rect 全 0 → 几何以 client 坐标直算：
+   *  格 (r,c) 的命中点 ≈ (gutter + c×64 + 8, ROW_H + r×30 + 15) */
+  const SAMPLE = "id,name\n1,甲\n2,乙\n3,丙"
+  const pt = (r: number, c: number) => ({ clientX: 44 + c * 64 + 8, clientY: CSV_ROW_H + r * 30 + 15 })
+
+  const selCells = (container: HTMLElement) => container.querySelectorAll(".csv-sel")
+
+  const selBoxOf = (container: HTMLElement) => container.querySelector(".csv-sel-box") as HTMLElement
+
+  it("拖拽选区：pointerdown 设锚，move 延展，up 后保留；描边覆盖层包围选区矩形", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(0, 0) })
+      fireEvent.pointerMove(scroller, { pointerId: 1, ...pt(1, 1) })
+    })
+    // 行 0-1 × 列 0-1 = 4 格；覆盖层 = 内容坐标 (gutter, ROW_H) 起 128×60
+    expect(selCells(container)).toHaveLength(4)
+    const box = selBoxOf(container)
+    expect(box.style.left).toBe("44px")
+    expect(box.style.top).toBe("30px")
+    expect(box.style.width).toBe("128px")
+    expect(box.style.height).toBe("60px")
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+    expect(selCells(container)).toHaveLength(4)
+    expect(selBoxOf(container)).toBeTruthy()
+  })
+
+  it("shift+点击：锚不变，焦点延展到命中格（覆盖层几何随之变化）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(1, 1) })
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, shiftKey: true, ...pt(2, 0) })
+    })
+    // 锚 (1,1) 焦点 (2,0)：矩形 = 行 1-2 × 列 0-1 → top = 30+1×30，height 60
+    expect(selCells(container)).toHaveLength(4)
+    const box = selBoxOf(container)
+    expect(box.style.top).toBe("60px")
+    expect(box.style.height).toBe("60px")
+    expect(box.style.left).toBe("44px")
+    expect(box.style.width).toBe("128px")
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+  })
+
+  it("普通点击塌缩为新单格锚；再次普通点击重设锚（覆盖层随动）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(0, 1) })
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+    expect(selCells(container)).toHaveLength(1)
+    expect(selBoxOf(container).style.left).toBe("108px") // gutter + 列 0 宽
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(2, 0) })
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+    expect(selCells(container)).toHaveLength(1)
+    const box = selBoxOf(container)
+    expect(box.style.left).toBe("44px")
+    expect(box.style.top).toBe("90px") // ROW_H + 2×ROW_H
+  })
+
+  it("表头带 pointerdown 不触发选择（列宽手柄不误起选区）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, clientX: 70, clientY: 15 })
+      fireEvent.pointerMove(scroller, { pointerId: 1, clientX: 150, clientY: 75 })
+    })
+    expect(selCells(container)).toHaveLength(0)
+    expect(selBoxOf(container)).toBeNull()
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+  })
+
+  it("copy：选区 → TSV（\\t 列 \\n 行），preventDefault + setData；无选区不拦截", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    // 无选区：copy 不拦
+    const noSel = { setData: vi.fn() }
+    act(() => {
+      fireEvent.copy(scroller, { clipboardData: noSel })
+    })
+    expect(noSel.setData).not.toHaveBeenCalled()
+    // 选行 0-1 × 列 0-1 → "1\t甲\n2\t乙"
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(0, 0) })
+      fireEvent.pointerMove(scroller, { pointerId: 1, ...pt(1, 1) })
+    })
+    const clipboardData = { setData: vi.fn() }
+    act(() => {
+      fireEvent.copy(scroller, { clipboardData })
+    })
+    expect(clipboardData.setData).toHaveBeenCalledWith("text/plain", "1\t甲\n2\t乙")
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+  })
+
+  it("多指守卫：第二指 pointerId 的 move/up 不驱动、不终结选区拖拽", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(0, 0) })
+      fireEvent.pointerMove(scroller, { pointerId: 2, ...pt(2, 1) })
+    })
+    expect(selCells(container)).toHaveLength(1) // 第二指 move 不延展
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 2 }) // 第二指 up 不终结
+      fireEvent.pointerMove(scroller, { pointerId: 1, ...pt(1, 1) })
+    })
+    expect(selCells(container)).toHaveLength(4)
+    act(() => {
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+  })
+
+  it("横向滚动后点 sticky 行号带：仍钳列 0（视口带判定，评审 minor 1）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    // jsdom scrollLeft 可赋值；rect 全 0 → 视口 x = clientX。旧算法（内容坐标）
+    // 在 scrollLeft=200 下点击行号带会命中列 1+，新算法（视口带）钳列 0
+    scroller.scrollLeft = 200
+    act(() => {
+      fireEvent.pointerDown(scroller, {
+        button: 0,
+        pointerId: 1,
+        clientX: 30, // < gutterW 44：视觉上行号格
+        clientY: CSV_ROW_H + 15,
+      })
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+    // 覆盖层落在列 0（left = gutter）：行 0 列 0
+    const box = selBoxOf(container)
+    expect(box.style.left).toBe("44px")
+    expect(box.style.width).toBe("64px")
+  })
+
+  it("原生文本选区非空时 copy 不拦（组件外文本划选不被 TSV 劫持，评审 minor 2）", () => {
+    const { container } = render(<CsvTableView content={SAMPLE} defaultDelimiter="," />)
+    const scroller = container.querySelector(".csv-scroll") as HTMLElement
+    act(() => {
+      fireEvent.pointerDown(scroller, { button: 0, pointerId: 1, ...pt(0, 0) })
+      fireEvent.pointerMove(scroller, { pointerId: 1, ...pt(1, 1) })
+      fireEvent.pointerUp(scroller, { pointerId: 1 })
+    })
+    const spy = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection)
+    try {
+      const clipboardData = { setData: vi.fn() }
+      act(() => {
+        fireEvent.copy(scroller, { clipboardData })
+      })
+      expect(clipboardData.setData).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+    // 原生选区 collapsed（默认）：恢复拦截
+    const clipboardData2 = { setData: vi.fn() }
+    act(() => {
+      fireEvent.copy(scroller, { clipboardData: clipboardData2 })
+    })
+    expect(clipboardData2.setData).toHaveBeenCalledWith("text/plain", "1\t甲\n2\t乙")
+  })
+})

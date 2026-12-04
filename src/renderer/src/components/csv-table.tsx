@@ -81,6 +81,33 @@ function csvParsedCacheStore(
   }
 }
 
+/** 选区坐标（design-csv-preview §2.3 区域选择）：数据格坐标——行 = 数据行序号
+ *  （0 起，不含表头），列 = 数据列序号（行号列不参与） */
+interface SelCell {
+  row: number
+  col: number
+}
+/** 锚点（a）+ 焦点（f）：拖拽/shift+点击都只改焦点或塌缩锚 */
+interface SelRange {
+  a: SelCell
+  f: SelCell
+}
+
+/** 选区矩形（锚/焦规范化，渲染与复制共用口径） */
+function selRectOf(sel: SelRange): { r0: number; r1: number; c0: number; c1: number } {
+  return {
+    r0: Math.min(sel.a.row, sel.f.row),
+    r1: Math.max(sel.a.row, sel.f.row),
+    c0: Math.min(sel.a.col, sel.f.col),
+    c1: Math.max(sel.a.col, sel.f.col),
+  }
+}
+
+/** 拖拽选区边缘自动滚动步长（px/帧，rAF ~60fps ≈ 960px/s——大表拖出可视区的
+ *  手段；shift+点击不依赖它） */
+const SEL_EDGE_BAND = 24
+const SEL_SCROLL_STEP = 16
+
 /**
  * 可见行窗口纯函数（独立导出可单测——jsdom 无布局）：scrollTop 含 sticky 表头
  * 占位（首 ROW_H 滚动空间），窗口对数据行计。
@@ -165,6 +192,10 @@ export function CsvTableView({
         drag.current = null
         document.documentElement.classList.remove("resizing")
       }
+      // 选区拖拽在途：rAF 循环随卸载取消（评审「卸载兜底」同款独立分支）
+      const s = selDrag.current
+      if (s) cancelAnimationFrame(s.raf)
+      selDrag.current = null
     }
   }, [])
 
@@ -216,6 +247,154 @@ export function CsvTableView({
   const [scrollTop, setScrollTop] = useState(initialScrollTop ?? 0)
   const [viewH, setViewH] = useState(0)
 
+  // 区域选择（design-csv-preview §2.3 区域选择）：锚+焦模型；拖拽经 pointer
+  // capture 到滚动容器，几何命中（cellAt）逐帧更新焦点——不读 event target
+  // （虚拟窗口行进出 + capture retarget 下 DOM 命中不可靠）
+  const [sel, setSel] = useState<SelRange | null>(null)
+  const selRect = sel ? selRectOf(sel) : null
+  // 选区描边覆盖层（用户反馈 2026-12-04：边框应包围整个选区而非锚点格）：
+  // 内容坐标定位（行高/列宽前缀和），随内容滚动、与行虚拟化窗口无关
+  const selBox = useMemo(() => {
+    if (!selRect) return null
+    let left = gutterW
+    for (let i = 0; i < selRect.c0; i += 1) left += effWidths[i] ?? 0
+    let width = 0
+    for (let i = selRect.c0; i <= selRect.c1; i += 1) width += effWidths[i] ?? 0
+    return {
+      left,
+      top: CSV_ROW_H + selRect.r0 * CSV_ROW_H,
+      width,
+      height: (selRect.r1 - selRect.r0 + 1) * CSV_ROW_H,
+    }
+  }, [selRect, effWidths, gutterW])
+  const selDrag = useRef<{
+    pointerId: number
+    clientX: number
+    clientY: number
+    raf: number
+  } | null>(null)
+
+  /** 指针坐标 → 数据格（几何推算）：sticky 表头带取顶可见行，行号带钳列 0，
+   *  行列均 clamp 到数据界；jsdom rect 全 0 时以 client 坐标直算（可测） */
+  const cellAt = (clientX: number, clientY: number): SelCell => {
+    const el = scrollRef.current
+    const colCount = Math.min(effWidths.length, CSV_PREVIEW_MAX_COLS)
+    if (!el || colCount === 0 || dataRowCount === 0) return { row: 0, col: 0 }
+    const rect = el.getBoundingClientRect()
+    const vpX = clientX - rect.left
+    // sticky 行号带按**视口**带判定（评审 minor 1）：行号列视觉恒在左缘，与
+    // scrollLeft 无关——内容坐标判定在横向滚动后会让被行号盖住的列进选区。
+    // 视口 x < gutterW → 钳列 0；否则列宽前缀扣减（越界自然落到末列）
+    let col = 0
+    if (vpX >= gutterW) {
+      let x = vpX + el.scrollLeft - gutterW
+      for (let i = 0; i < colCount; i += 1) {
+        if (x < (effWidths[i] ?? 0)) {
+          col = i
+          break
+        }
+        x -= effWidths[i]
+        col = i
+      }
+    }
+    const vpY = clientY - rect.top
+    const rowRaw =
+      vpY < CSV_ROW_H ? Math.floor(el.scrollTop / CSV_ROW_H) : Math.floor((vpY + el.scrollTop - CSV_ROW_H) / CSV_ROW_H)
+    return {
+      row: Math.max(0, Math.min(dataRowCount - 1, rowRaw)),
+      col,
+    }
+  }
+
+  const selFocusTo = (cell: SelCell) => {
+    setSel((prev) => {
+      const a = prev?.a ?? cell
+      if (prev && prev.f.row === cell.row && prev.f.col === cell.col && prev.a.row === a.row && prev.a.col === a.col)
+        return prev // 同帧重复推算（rAF 自动滚动）不再渲染
+      return { a, f: cell }
+    })
+  }
+
+  const selDragFrame = () => {
+    const d = selDrag.current
+    const el = scrollRef.current
+    if (!d || !el) return
+    const rect = el.getBoundingClientRect()
+    let dx = 0
+    let dy = 0
+    if (d.clientY - rect.top < SEL_EDGE_BAND) dy = -SEL_SCROLL_STEP
+    if (rect.bottom - d.clientY < SEL_EDGE_BAND) dy = SEL_SCROLL_STEP
+    if (d.clientX - rect.left < SEL_EDGE_BAND) dx = -SEL_SCROLL_STEP
+    if (rect.right - d.clientX < SEL_EDGE_BAND) dx = SEL_SCROLL_STEP
+    if (dx !== 0 || dy !== 0) {
+      el.scrollLeft = Math.max(0, Math.min(el.scrollLeft + dx, el.scrollWidth - el.clientWidth))
+      el.scrollTop = Math.max(0, Math.min(el.scrollTop + dy, el.scrollHeight - el.clientHeight))
+      selFocusTo(cellAt(d.clientX, d.clientY))
+    }
+    d.raf = requestAnimationFrame(selDragFrame)
+  }
+
+  const onAreaPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || dataRowCount === 0) return
+    if (selDrag.current) return // 重入守卫先于 state（列宽拖拽先例，评审 nit 3）
+    const el = scrollRef.current
+    if (!el) return
+    // sticky 表头带（视口 y < 行高，含列宽手柄）不触发选择
+    if (e.clientY - el.getBoundingClientRect().top < CSV_ROW_H) return
+    const cell = cellAt(e.clientX, e.clientY)
+    setSel((prev) => ({ a: e.shiftKey && prev ? prev.a : cell, f: cell }))
+    selDrag.current = { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, raf: 0 }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // jsdom 无 setPointerCapture；无捕获丢帧真机兜底（同列宽手柄）
+    }
+    selDrag.current.raf = requestAnimationFrame(selDragFrame)
+  }
+
+  const onAreaPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = selDrag.current
+    if (!d || d.pointerId !== e.pointerId) return
+    d.clientX = e.clientX
+    d.clientY = e.clientY
+    selFocusTo(cellAt(e.clientX, e.clientY))
+  }
+
+  const endSelDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = selDrag.current
+    if (!d || d.pointerId !== e.pointerId) return
+    cancelAnimationFrame(d.raf)
+    selDrag.current = null
+  }
+
+  // 复制（document 级 copy 拦截——Ctrl/Cmd+C 与菜单复制同路径，与焦点无关；
+  // target 为输入类元素时不拦，find 输入框等原生复制不受影响）。TSV：\t 列
+  // \n 行，Excel/Sheets 粘贴成网格；只含选区数据格（不含行号列与表头）
+  useEffect(() => {
+    if (!sel) return
+    const onCopy = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
+      // 原生文本选区非空时不拦（评审 minor 2）：表格格 user-select: none，合法
+      // 路径下原生选区必 collapsed——非空即组件外文本（状态条/设置弹窗）划选，
+      // 放行原生复制，剪贴板不被 TSV 静默劫持
+      const native = window.getSelection()
+      if (native && !native.isCollapsed) return
+      const { r0, r1, c0, c1 } = selRectOf(sel)
+      const lines: string[] = []
+      for (let r = r0; r <= r1; r += 1) {
+        const row = parsed.rows[1 + r]
+        const cells: string[] = []
+        for (let c = c0; c <= c1; c += 1) cells.push(row?.[c] ?? "")
+        lines.push(cells.join("\t"))
+      }
+      e.preventDefault()
+      e.clipboardData?.setData("text/plain", lines.join("\n"))
+    }
+    document.addEventListener("copy", onCopy)
+    return () => document.removeEventListener("copy", onCopy)
+  }, [sel, parsed])
+
   // 测高：窗口数依赖视口高（jsdom 恒 0 → 仅 overscan 条；真环境 RO 回调驱动）
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -238,11 +417,19 @@ export function CsvTableView({
 
   return (
     <>
-      <div className="csv-scroll" ref={scrollRef} onScroll={(e) => {
-        const top = e.currentTarget.scrollTop
-        setScrollTop(top)
-        onScrollTop?.(top)
-      }}>
+      <div
+        className="csv-scroll"
+        ref={scrollRef}
+        onScroll={(e) => {
+          const top = e.currentTarget.scrollTop
+          setScrollTop(top)
+          onScrollTop?.(top)
+        }}
+        onPointerDown={onAreaPointerDown}
+        onPointerMove={onAreaPointerMove}
+        onPointerUp={endSelDrag}
+        onPointerCancel={endSelDrag}
+      >
         <div className="csv-inner" style={{ width: totalWidth }}>
           {headerCells.length > 0 && (
             <div className="csv-head">
@@ -285,13 +472,22 @@ export function CsvTableView({
                 >
                   {first + idx + 1}
                 </div>
-                {/* ragged 行：多列表头/采样未覆盖的列用缺省宽度渲染（§2.2）；列渲染封顶 */}
+                {/* ragged 行：多列表头/采样未覆盖的列用缺省宽度渲染（§2.2）；列渲染封顶。
+                    区域选择：行列落在选区矩形内 → 高亮填充（描边由覆盖层统一画） */}
                 {Array.from(
                   { length: Math.min(Math.max(widths.length, row.length), CSV_PREVIEW_MAX_COLS) },
                   (_, i) => {
                     const cell = row[i] ?? ""
+                    const r = first + idx
+                    const inSel =
+                      !!selRect && r >= selRect.r0 && r <= selRect.r1 && i >= selRect.c0 && i <= selRect.c1
                     return (
-                      <div key={i} className="csv-cell" style={{ width: effWidths[i] ?? 64 }} title={cell}>
+                      <div
+                        key={i}
+                        className={"csv-cell" + (inSel ? " csv-sel" : "")}
+                        style={{ width: effWidths[i] ?? 64 }}
+                        title={cell}
+                      >
                         {cell}
                       </div>
                     )
@@ -300,6 +496,15 @@ export function CsvTableView({
               </div>
             ))}
           </div>
+          {/* 选区描边覆盖层：内容坐标定位，包围整个选区矩形（用户反馈
+              2026-12-04——边框在锚点格上不符合预期）；pointer-events none 不挡
+              格点击；无 z-index，DOM 序在行后自然盖上行，低于 sticky 表头 z1 */}
+          {selBox && (
+            <div
+              className="csv-sel-box"
+              style={{ left: selBox.left, top: selBox.top, width: selBox.width, height: selBox.height }}
+            />
+          )}
         </div>
       </div>
       <div className="csv-foot">

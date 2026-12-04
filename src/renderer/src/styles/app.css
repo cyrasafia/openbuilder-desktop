@@ -2557,6 +2557,27 @@
   border-bottom: 1px solid var(--outline-variant);
 }
 
+/* 区域选择（design-csv-preview §2.3 区域选择增补）：高亮取 --selection-tint
+ * （与全局 ::selection 同源，design 一致性）；选区整体描边由 .csv-sel-box 覆盖
+ * 层统一画（用户反馈 2026-12-04：边框包围选区而非锚点格）；数据格
+ * user-select: none——原生文本选择让位区域选择（title 全值不受影响），
+ * cursor cell 依电子表格惯例给可选提示 */
+.csv-cell {
+  user-select: none;
+  cursor: cell;
+}
+
+.csv-cell.csv-sel {
+  background: var(--selection-tint);
+}
+
+.csv-sel-box {
+  position: absolute;
+  /* border-box：描边计入几何，不外扩 */
+  border: 1px solid var(--primary);
+  pointer-events: none;
+}
+
 .csv-row {
   position: absolute;
   left: 0;
