@@ -38,6 +38,13 @@ import type {
   PtyTicket,
 } from "./api-types"
 
+/** 304 Not Modified（design-file-cache-revalidate §2.2）：If-None-Match 校验
+ *  命中的返回形状——调用方保留缓存条目（content 字符串引用不变 → 解析缓存
+ *  继续命中）。仅 readFileContent 显式传 ifNoneMatch 时可能出现。 */
+export interface FileContentNotModified {
+  notModified: true
+}
+
 export interface RestClientOptions {
   baseUrl: string
   /** v2 强制 Basic auth；用户名固定 "opencode"（server auth.ts 硬编码校验） */
@@ -152,12 +159,13 @@ export class RestClient {
     return this.base.replace(/^http/, "ws")
   }
 
-  /** 底层 fetch（鉴权 + 超时 + 错误分类）；`timeoutMs: 0` = 不设超时（同步长时端点） */
+  /** 底层 fetch（鉴权 + 超时 + 错误分类）；`timeoutMs: 0` = 不设超时（同步长时端点）；
+   *  `allow304` = 304 显式放行（条件请求调用方自消费，design-file-cache-revalidate §2.2） */
   private async fetchResponse(
     path: string,
-    init: RequestInit & { timeoutMs?: number } = {},
+    init: RequestInit & { timeoutMs?: number; allow304?: boolean } = {},
   ): Promise<Response> {
-    const { timeoutMs = 15000, ...rest } = init
+    const { timeoutMs = 15000, allow304, ...rest } = init
     let res: Response
     try {
       res = await this.f(this.base + path, {
@@ -172,6 +180,9 @@ export class RestClient {
     } catch (e) {
       throw classifyFetchError(e)
     }
+    // 304 非错误（res.ok === false 的既有语义）：显式放行给条件请求调用方
+    // （design-file-cache-revalidate §2.2），错误分类与错误体解析均不适用
+    if (allow304 && res.status === 304) return res
     if (!res.ok) {
       const kind =
         res.status === 401 || res.status === 403
@@ -987,13 +998,19 @@ export class RestClient {
    * - 图片：chunk 增量拼 binary string（转换成本摊进下载等待），完结 btoa；
    * - 文本：TextDecoder stream 模式增量解码（多字节序列跨 chunk 安全）；
    * - 每 chunk 上报 onProgress（total = Content-Length，chunked 响应缺省）。
+   * - 条件请求（design-file-cache-revalidate §2.2）：opts.ifNoneMatch 发送
+   *   If-None-Match；server 校验命中回 304 → 返回 `{notModified:true}`（不读
+   *   body）；200 → etag 响应头原样附带（全部返回点，含 buffered 兜底）。
    * res.body 缺失（非流式环境兜底）回退旧的整包缓冲路径。
    */
   async readFileContent(
     directory: string,
     path: string,
-    opts: { onProgress?: (received: number, total: number | undefined) => void } = {},
-  ): Promise<FileContentData> {
+    opts: {
+      onProgress?: (received: number, total: number | undefined) => void
+      ifNoneMatch?: string
+    } = {},
+  ): Promise<FileContentData | FileContentNotModified> {
     const encoded = path
       .split("/")
       .map((s) => encodeURIComponent(s))
@@ -1001,13 +1018,23 @@ export class RestClient {
     const res = await this.withLocation(directory, () =>
       this.fetchResponse(
         `/api/fs/read/${encoded}${this.locationQuery(directory)}`,
-        { timeoutMs: 30000 },
+        {
+          timeoutMs: 30000,
+          ...(opts.ifNoneMatch ? { headers: { "If-None-Match": opts.ifNoneMatch } } : {}),
+          allow304: true,
+        },
       ),
     )
+    if (res.status === 304) return { notModified: true }
+    // etag 原样透传（含 W/ 前缀与引号）——后续激活重拉的凭据
+    const etag = res.headers.get("etag") ?? undefined
     const mime = (res.headers.get("content-type") ?? "").split(";")[0].trim() || undefined
     const isImage = !!mime && mime.startsWith("image/") && mime !== "image/svg+xml"
     const reader = res.body?.getReader()
-    if (!reader) return this.readFileContentBuffered(res, mime, isImage)
+    if (!reader) {
+      const fc = await this.readFileContentBuffered(res, mime, isImage)
+      return etag ? { ...fc, etag } : fc
+    }
 
     const SNIFF = 8192
     const CHUNK = 0x8000
@@ -1040,7 +1067,7 @@ export class RestClient {
             if (head.includes(0)) {
               // 非图片二进制：content 无消费者——cancel 省掉余量下载
               await reader.cancel().catch(() => {})
-              return { type: "binary", content: "", encoding: "base64", mimeType: mime }
+              return { type: "binary", content: "", encoding: "base64", mimeType: mime, ...(etag ? { etag } : {}) }
             }
             decision = "text"
             text += decoder.decode(head, { stream: true })
@@ -1062,14 +1089,14 @@ export class RestClient {
     // 流完结仍无 decision = 整文件不足嗅探窗口：对整包嗅探（与旧路径同口径）
     if (decision === undefined) {
       if (head.includes(0)) {
-        return { type: "binary", content: "", encoding: "base64", mimeType: mime }
+        return { type: "binary", content: "", encoding: "base64", mimeType: mime, ...(etag ? { etag } : {}) }
       }
       text += decoder.decode(head, { stream: true })
     }
     if (decision === "image") {
-      return { type: "binary", content: btoa(binaryStr), encoding: "base64", mimeType: mime }
+      return { type: "binary", content: btoa(binaryStr), encoding: "base64", mimeType: mime, ...(etag ? { etag } : {}) }
     }
-    return { type: "text", content: text + decoder.decode() }
+    return { type: "text", content: text + decoder.decode(), ...(etag ? { etag } : {}) }
   }
 
   /**

@@ -294,16 +294,34 @@ function sanitizeBrowserRecents(
   return out
 }
 
-/** FileContentData → fileContents 缓存条目（design-image-preview §2.1） */
+/** FileContentData → fileContents 缓存条目（design-image-preview §2.1）。
+ *  etag 随条目驻留——激活重拉的 If-None-Match 凭据（design-file-cache-revalidate §2.3） */
 function fileContentEntry(fc: FileContentData): {
   content: string
   binary?: boolean
   mimeType?: string
+  etag?: string
 } {
   return {
     content: fc.content,
     ...(fc.type === "binary" ? { binary: true } : {}),
     ...(fc.mimeType ? { mimeType: fc.mimeType } : {}),
+    ...(fc.etag ? { etag: fc.etag } : {}),
+  }
+}
+
+/** fileContents 条目 → FileContentData（304 落地后 armFileWatch 的入参重建；
+ *  encoding 不驻留故不带——fileWatchRefreshable 只看 type 与路径扩展
+ *  （isImagePath/isPdfPath），encoding/mimeType 均不消费） */
+function entryToFc(entry: {
+  content: string
+  binary?: boolean
+  mimeType?: string
+}): FileContentData {
+  return {
+    type: entry.binary ? "binary" : "text",
+    content: entry.content,
+    ...(entry.mimeType ? { mimeType: entry.mimeType } : {}),
   }
 }
 
@@ -703,6 +721,8 @@ export class AppStore {
    * binary/mimeType：图片预览分发依据（design-image-preview §2.1）；二进制非图占位用。
    * loading/progress（design-file-load-streaming）：在途条目——content 空、
    * loading true，FileView 以加载态/进度条呈现，不进图片/PDF/文本任何分支。
+   * etag（design-file-cache-revalidate §2.3）：激活重拉的 If-None-Match 凭据，
+   * 随成功落地驻留（304 校验命中 = 缓存条目原样保留）。
    */
   fileContents = new Map<
     string,
@@ -710,6 +730,7 @@ export class AppStore {
       content: string
       binary?: boolean
       mimeType?: string
+      etag?: string
       error?: string
       loading?: boolean
       progress?: { received: number; total?: number }
@@ -7693,6 +7714,9 @@ export class AppStore {
     // 与锚定在首 commit 已消费，重挂载后即丢失。故仅首开（无条目/error 条目）
     // 落占位；重拉在途静默（旧内容持续呈现），进度反馈只在首开可见。
     const prev = this.fileContents.get(absolutePath)
+    // 条件重拉凭据（design-file-cache-revalidate §2.3）：非 error 条目且带 etag
+    // 才发 If-None-Match——首开/失效恢复/旧条目（无 etag）走全量拉取同旧
+    const prevUsable = prev && !prev.error && prev.etag ? prev : undefined
     const entry = {
       ...(prev && !prev.error ? prev : { content: "" }),
       loading: true as const,
@@ -7709,8 +7733,23 @@ export class AppStore {
     try {
       const fc = await client.readFileContent(dir, absolutePath, {
         onProgress: (received, total) => this.onFileLoadProgress(absolutePath, received, total),
+        ...(prevUsable ? { ifNoneMatch: prevUsable.etag } : {}),
       })
       if (this.client !== client) return rollback()
+      if ("notModified" in fc) {
+        // 迟到的 304 竞态守卫（评审 minor 1，镜像 rollback 身份守卫）：条件重拉
+        // 在途期间 watch 重拉 200 可能已替换条目（两套 inflight 独立并发交错）——
+        // 盲覆写会让陈旧内容复活，直接丢弃本回执；prevUsable 缺失（协议违规的
+        // 无条件 304）同理不落地（评审 nit 3：不变量本地显式判断，不信任对端）
+        if (!prevUsable || this.fileContents.get(absolutePath) !== entry) return rollback()
+        // 304（design-file-cache-revalidate §2.3）：内容未变——条目原样落回，
+        // content 字符串引用不变 → CSV 解析缓存继续命中（切 Tab 即时渲染）；
+        // 图片视图记忆不动；watch 照常武装（幂等续期，兜底链路完整保留）
+        this.fileContents.set(absolutePath, prevUsable)
+        const tab304 = this.tabs.find((t) => t.kind === "file" && t.key === `file:${absolutePath}`)
+        if (tab304) this.armFileWatch(tab304, entryToFc(prevUsable), dir, false)
+        return
+      }
       this.fileContents.set(absolutePath, fileContentEntry(fc))
       // 内容真变化 = 新图：图片视图记忆作废（design-image-preview §2.6，同
       // doFileReload 挂点）。error 恢复经激活重拉落地时（watch 不可用/未武装
@@ -8606,7 +8645,14 @@ export class AppStore {
     try {
       // directory = Tab 打开时作用域（非当前 scopeQuery）：Tab 跨作用域混排，
       // 事件到达时当前作用域可能已不是该 Tab 的
-      const fc = await client.readFileContent(tab.directory, file)
+      const fc = await client.readFileContent(tab.directory, file, {
+        ...(prev && !prev.error && prev.etag ? { ifNoneMatch: prev.etag } : {}),
+      })
+      if ("notModified" in fc) {
+        // 304（design-file-cache-revalidate §2.4）：内容与缓存一致——watch 事件
+        // 是去抖窗口内的竞态回执（或重复通知），条目/序号/watch 一律不动
+        return
+      }
       if (this.client !== client || !this.tabs.some((t) => t.key === `file:${file}`)) return
       this.fileContents.set(file, fileContentEntry(fc))
       // 内容真变化 = 新图：图片视图记忆（缩放/平移）作废（design-image-preview

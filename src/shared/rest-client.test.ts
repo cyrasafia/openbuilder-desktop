@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest"
 import { ApiError, RestClient, isLocationNotFoundError } from "./rest-client"
+import type { FileContentData } from "./api-types"
 
 function mkClient(handler: (url: string, init: RequestInit) => Response | Promise<Response>, opts?: { password?: string }) {
   return new RestClient({
@@ -724,18 +725,58 @@ describe("文件系统（M6b）", () => {
   })
 
   it("readFileContent：NUL 嗅探判二进制（.ts 误判 video/mp2t 也能救回文本；真二进制走 base64）", async () => {
-    // 真 NUL 字节 → binary（mime 非图片也判二进制）
+    // 真 NUL 字节 → binary（mime 非图片也判二进制）。无 ifNoneMatch 的调用恒
+    // FileContentData（304 仅伴随条件请求，§2.2）——断言侧显式收窄
     const bin = mkClient(() => new Response(new Uint8Array([0x89, 0x50, 0x00, 0x0d]), { headers: { "content-type": "application/octet-stream" } }))
-    const fc1 = await bin.readFileContent("/r", "a.png")
+    const fc1 = (await bin.readFileContent("/r", "a.png")) as FileContentData
     expect(fc1.type).toBe("binary")
     expect(fc1.encoding).toBe("base64")
     expect(fc1.mimeType).toBe("application/octet-stream")
     // .ts 文本被 server 误标 video/mp2t：无 NUL → text（M6b 活体发现的坑）
     const ts = mkClient(() => new Response(new TextEncoder().encode("export {}"), { headers: { "content-type": "video/mp2t" } }))
-    expect((await ts.readFileContent("/r", "a.ts")).type).toBe("text")
+    expect(((await ts.readFileContent("/r", "a.ts")) as FileContentData).type).toBe("text")
     // image/* 直判二进制（svg 例外：文本源码）
     const svg = mkClient(() => new Response(new TextEncoder().encode("<svg/>"), { headers: { "content-type": "image/svg+xml" } }))
-    expect((await svg.readFileContent("/r", "a.svg")).type).toBe("text")
+    expect(((await svg.readFileContent("/r", "a.svg")) as FileContentData).type).toBe("text")
+  })
+
+  // 条件请求（design-file-cache-revalidate §2.2，2026-12-04）：If-None-Match /
+  // 304 短路 / etag 捕获
+  it("readFileContent：条件请求——If-None-Match 头透传，304 → notModified", async () => {
+    const seen: string[] = []
+    const client = mkClient((_url, init) => {
+      seen.push(String((init.headers as Record<string, string>)["If-None-Match"] ?? ""))
+      return new Response(null, { status: 304, headers: { etag: 'W/"abc"' } })
+    })
+    const fc = await client.readFileContent("/r", "a.csv", { ifNoneMatch: 'W/"abc"' })
+    expect(fc).toEqual({ notModified: true })
+    expect(seen).toEqual(['W/"abc"'])
+  })
+
+  it("readFileContent：200 附带 etag 响应头（流式 text 路径）", async () => {
+    const client = mkClient(
+      () =>
+        new Response(new TextEncoder().encode("hello"), {
+          headers: { "content-type": "text/plain", etag: 'W/"e1"' },
+        }),
+    )
+    expect(await client.readFileContent("/r", "a.txt")).toEqual({
+      type: "text",
+      content: "hello",
+      etag: 'W/"e1"',
+    })
+  })
+
+  it("readFileContent：buffered 兜底（res.body 缺失）同样附带 etag", async () => {
+    // body null → 整包缓冲路径（评审 minor 2）：空体 → text ""；etag 包装同一模式
+    const client = mkClient(
+      () => new Response(null, { status: 200, headers: { "content-type": "text/plain", etag: 'W/"e2"' } }),
+    )
+    expect(await client.readFileContent("/r", "a.txt")).toEqual({
+      type: "text",
+      content: "",
+      etag: 'W/"e2"',
+    })
   })
 
   // 流式消费（design-file-load-streaming，2026-10-12）：chunk 化 body 的嗅探/增量转换/取消

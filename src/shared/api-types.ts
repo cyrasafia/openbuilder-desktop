@@ -339,12 +339,15 @@ export interface FileNode {
   ignored: boolean
 }
 
-/** GET /file/content 响应（FileContent schema；binary 时 content 为 base64） */
+/** GET /file/content 响应（FileContent schema；binary 时 content 为 base64）。
+ *  etag = server 响应头原样透传（含 W/ 前缀与引号）——激活重拉的 If-None-Match
+ *  条件请求凭据（design-file-cache-revalidate §2.2；契约 pin 描述明载 ETag 支持） */
 export interface FileContentData {
   type: "text" | "binary"
   content: string
   encoding?: "base64"
   mimeType?: string
+  etag?: string
 }
 
 export interface Workspace {

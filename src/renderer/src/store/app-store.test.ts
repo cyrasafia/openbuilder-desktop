@@ -4003,7 +4003,7 @@ describe("文件监听（design-file-watcher）", () => {
     watcherEvent(ROOT, ROOT + "/src/a.ts", "change")
     expect(readFileContent).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
-    expect(readFileContent).toHaveBeenCalledWith(ROOT, ROOT + "/src/a.ts")
+    expect(readFileContent).toHaveBeenCalledWith(ROOT, ROOT + "/src/a.ts", {})
     expect(store.fileContents.get(ROOT + "/src/a.ts")).toEqual({ content: "v2" })
   })
 
@@ -4142,7 +4142,7 @@ describe("文件监听（design-file-watcher）", () => {
     watcherEvent(WT1, WT1 + "/a.ts", "change")
     await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
     expect(readFileContent).toHaveBeenCalledTimes(1)
-    expect(readFileContent).toHaveBeenCalledWith(WT1, WT1 + "/a.ts")
+    expect(readFileContent).toHaveBeenCalledWith(WT1, WT1 + "/a.ts", {})
   })
 
   it("file 不在信封目录内（git 元数据帧）丢弃", async () => {
@@ -4464,6 +4464,68 @@ describe("文件监听注册（design-file-watcher §7.3/§7.4）", () => {
     await flush()
     expect(watchFile).toHaveBeenCalledTimes(2) // 旧目录失败没有留下 at: 0 记录
     expect(unwatchFile).not.toHaveBeenCalled()
+  })
+
+  // 条件重拉（design-file-cache-revalidate §2.3/§2.4，2026-12-04）：激活重拉带
+  // If-None-Match；304 = 内容未变，缓存条目原样保留（切 Tab 即时渲染的关键）
+  it("激活重拉：缓存条目带 etag → 请求带 If-None-Match；304 缓存条目引用原样", async () => {
+    fileTab(ROOT + "/a.ts")
+    const cached = { content: "v1", etag: 'W/"e1"' }
+    store.fileContents.set(ROOT + "/a.ts", cached)
+    const { watchFile } = stubs()
+    const readFileContent = vi.fn(
+      async (_dir: string, _path: string, _opts?: { onProgress?: unknown; ifNoneMatch?: string }) =>
+        ({ notModified: true as const }),
+    )
+    clientRef().readFileContent = readFileContent
+    await store.loadFileContent(ROOT + "/a.ts", ROOT)
+    await flush()
+    // 凭据透传
+    expect(readFileContent.mock.calls[0]![2]).toEqual({
+      onProgress: expect.any(Function),
+      ifNoneMatch: 'W/"e1"',
+    })
+    // 条目引用原样（loading 覆写已清）——content 字符串引用不变 → 解析缓存命中
+    expect(store.fileContents.get(ROOT + "/a.ts")).toBe(cached)
+    // watch 兜底链路完整保留（幂等续期）
+    expect(watchFile).toHaveBeenCalledWith(ROOT, "a.ts")
+  })
+
+  it("激活重拉 200：条目替换且 etag 更新（后续激活重拉凭据就位）", async () => {
+    fileTab(ROOT + "/a.ts")
+    store.fileContents.set(ROOT + "/a.ts", { content: "v1", etag: 'W/"old"' })
+    const { watchFile } = stubs()
+    clientRef().readFileContent = vi.fn(async () => ({ type: "text" as const, content: "v2", etag: 'W/"new"' }))
+    await store.loadFileContent(ROOT + "/a.ts", ROOT)
+    await flush()
+    expect(store.fileContents.get(ROOT + "/a.ts")).toEqual({ content: "v2", etag: 'W/"new"' })
+    expect(watchFile).toHaveBeenCalled()
+  })
+
+  it("无 etag 条目（首开/旧数据）：全量拉取不带 If-None-Match", async () => {
+    fileTab(ROOT + "/a.ts")
+    const { watchFile } = stubs()
+    const readFileContent = vi.fn(
+      async (_dir: string, _path: string, _opts?: { onProgress?: unknown; ifNoneMatch?: string }) =>
+        ({ type: "text" as const, content: "v2" }),
+    )
+    clientRef().readFileContent = readFileContent
+    await store.loadFileContent(ROOT + "/a.ts", ROOT)
+    await flush()
+    expect(readFileContent.mock.calls[0]![2]).toEqual({ onProgress: expect.any(Function) })
+    expect(watchFile).toHaveBeenCalled()
+  })
+
+  it("监听重拉 304：去抖竞态回执 no-op——条目与序号都不动", async () => {
+    fileTab(ROOT + "/a.ts")
+    store.fileContents.set(ROOT + "/a.ts", { content: "v1", etag: 'W/"e1"' })
+    stubs()
+    clientRef().readFileContent = vi.fn(async () => ({ notModified: true as const }))
+    fileEvent(ROOT + "/a.ts", "change")
+    await vi.advanceTimersByTimeAsync(FILE_WATCH_DEBOUNCE_MS)
+    await flush()
+    expect(store.fileContents.get(ROOT + "/a.ts")).toEqual({ content: "v1", etag: 'W/"e1"' })
+    expect(store.fileReloadSeqFor(ROOT + "/a.ts")).toBeUndefined()
   })
 
   it("注册在途期间连接换代：旧连接的注册不落到新连接的记录上", async () => {
