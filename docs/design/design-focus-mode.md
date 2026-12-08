@@ -302,7 +302,9 @@ EditorState.tabSize 2 / 编辑区 contenteditable = CM 默认
 - **拖放禁用**：浮层根**不挂** `fileDragProps` / `dragProps`，改挂「吞掉不
   处理」的 dragover/drop（preventDefault + stopPropagation、无添加动作）——
   落文件零效果、无导航尝试。main 的 `will-navigate` 通用防线
-  （src/main/index.ts:84）是兜底而非依赖
+  （src/main/index.ts:84）是兜底而非依赖。2026-12-08 起（design-file-reference
+  §3.3 修订）拖放接线在视图根（workspace.tsx `viewDragProps`），dragover/drop
+  按相位早退（`focusPhase !== "off"` 零效果）——面板吞掉层之外的第二道同语义机制
 - **外部添加路径照常生效**：右键文件引用（design-file-panel-context-menu）
   等直接写 store（`addFileRef` / `addAttachments`），不感知专注模式——结果
   **不可见**（无渲染面），退出后 chip 呈现。@ 引用浮层本就不进专注模式

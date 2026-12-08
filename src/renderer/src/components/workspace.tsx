@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type DragEvent,
   type ImgHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
@@ -126,6 +127,33 @@ function displayTabTitle(tab: TabEntity, store: StoreLike, t: Catalog): string {
  *  unread 设计 §5.2 坑由此消除）；非 chat Tab 返回 null（无会话语义不显示） */
 function tabDotState(tab: TabEntity, store: StoreLike): SessionDotState | null {
   return tab.kind === "chat" ? store.dotStateFor(tab.key.slice(5)) : null
+}
+
+/** 会话视图根的拖放接线（design-file-reference §3.3 修订 2026-12-08）：接收面 =
+ *  视图根——中间栏会话面（消息流/空白/composer）任意位置松手即引用/入附件，
+ *  不再要求拖到输入框附近。ChatView / 引导页共用；composer 自身不挂——嵌套
+ *  双挂会让 drop 冒泡双路处理（附件 ingest 双入库），接线只在视图根一处。
+ *  专注期 dragover/drop 早退不接收（design-focus-mode §6.2：chips 为隐藏面，
+ *  落位零效果）；dragleave 只清占位 chip、无接收语义，不设相位守卫（专注期
+ *  不可能在拖拽进行中翻转——原生拖拽期间页面收不到键盘输入） */
+function viewDragProps(
+  refInput: ReturnType<typeof useFileRefInput>,
+  attachInput: ReturnType<typeof useAttachmentInput>,
+  focusPhase: FocusPhase,
+) {
+  return {
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (focusPhase !== "off") return
+      refInput.dragProps.onDragOver(e)
+      attachInput.fileDragProps.onDragOver(e)
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      if (focusPhase !== "off") return
+      refInput.dragProps.onDrop(e)
+      attachInput.fileDragProps.onDrop(e)
+    },
+    onDragLeave: refInput.dragProps.onDragLeave,
+  }
 }
 
 export function Workspace() {
@@ -1382,6 +1410,8 @@ function GuidePage() {
         // 专注模式抑制类（§6.2/§6.3）：chips/附件钮/切换条渐隐（同 ChatView）
         (focusPhase === "opening" || focusPhase === "on" ? " focus-suppressing" : "")
       }
+      // 拖放接收面 = 视图根：接线与专注守卫见 viewDragProps（ChatView 同构）
+      {...viewDragProps(refInput, attachInput, focusPhase)}
     >
       {/* 滚动内层（design-focus-mode §3.2，2026-10-18 交互改版）：滚动从
           .guide-view 下沉至此——外层成为专注面板的定位容器（relative +
@@ -1392,18 +1422,7 @@ function GuidePage() {
           <div className="guide-session">
             <div className="hero">{scopeName}</div>
             <div className="guide-hint">{t.guideHint}</div>
-            <div
-              className="guide-composer"
-              onDragOver={(e) => {
-                refInput.dragProps.onDragOver(e)
-                attachInput.fileDragProps.onDragOver(e)
-              }}
-              onDrop={(e) => {
-                refInput.dragProps.onDrop(e)
-                attachInput.fileDragProps.onDrop(e)
-              }}
-              onDragLeave={refInput.dragProps.onDragLeave}
-            >
+            <div className="guide-composer">
               {/* 斜杠命令菜单（design-slash-command 2026-09-08 修订）：锚定/交互同
                   ChatView（.guide-composer 已有 position:relative 锚，design-file-reference H1） */}
               {cmdMode && (
@@ -2095,6 +2114,8 @@ function ChatView({ sessionID }: { sessionID: string }) {
         // 类移除（closing/off）即渐显（单类双向，§6.4）
         (focusPhase === "opening" || focusPhase === "on" ? " focus-suppressing" : "")
       }
+      // 拖放接收面 = 视图根：接线与专注守卫见 viewDragProps（§3.3 修订 2026-12-08）
+      {...viewDragProps(refInput, attachInput, focusPhase)}
     >
       {/* 全宽滚动层：空白处滚轮可滚（限宽在内层，见 app.css .message-list 注释）。
           tabIndex=-1：Chromium 把滚动容器纳入焦点序列（Shift+Tab 会给整层画环，
@@ -2175,18 +2196,7 @@ function ChatView({ sessionID }: { sessionID: string }) {
       {focusPhase !== "on" && (
         <ChatFooter sessionID={sessionID} fadeClass={focusSurfaceFadeClass(focusPhase)} />
       )}
-      <div
-        className="composer"
-        onDragOver={(e) => {
-          refInput.dragProps.onDragOver(e)
-          attachInput.fileDragProps.onDragOver(e)
-        }}
-        onDrop={(e) => {
-          refInput.dragProps.onDrop(e)
-          attachInput.fileDragProps.onDrop(e)
-        }}
-        onDragLeave={refInput.dragProps.onDragLeave}
-      >
+      <div className="composer">
         {/* 回滚暂存条（design-message-revert §3.4）：composer 内常驻一行，撤销入口 */}
         {revertMessageID && <RevertBar sessionID={sessionID} count={revertedCount} busy={busy} />}
         {cmdMode && (

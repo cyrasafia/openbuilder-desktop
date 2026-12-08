@@ -62,7 +62,7 @@ export interface Attachment {
 | 入口 | 实现 | 说明 |
 |---|---|---|
 | 粘贴 | composer textarea `onPaste`：`clipboardData.files.length > 0` 时 preventDefault + resolveFiles | **文本粘贴不变**（无 files 不拦截）；clipboard 非图片文件（文件管理器复制）spec 范围外——`files` 里有就走（自然支持，无需特判） |
-| 拖拽外部文件 | composer dragProps 扩展：`types.includes("Files")` → preventDefault + drop 取 `dataTransfer.files` | **工作区文件树拖入仍是 source 引用**（FILEREF_MIME 自定义路径不动，spec 明确）；两种 MIME 互斥不冲突（types 判定顺序：FILEREF_MIME 优先） |
+| 拖拽外部文件 | dragProps 扩展：`types.includes("Files")` → preventDefault + drop 取 `dataTransfer.files`（2026-12-08 起接线挂**视图根**，与文件引用同点——design-file-reference §3.3 修订：中间栏任意位置松手即入附件，专注期早退不接收） | **工作区文件树拖入仍是 source 引用**（FILEREF_MIME 自定义路径不动，spec 明确）；两种 MIME 互斥不冲突（types 判定顺序：FILEREF_MIME 优先） |
 | 附件按钮 | 输入框内（`.composer-input` 左侧）`Plus` 按钮 → IPC `dialog:openFiles`（多选） | 对齐 openbuilder compose `prefixIcon`（Icons.add）形态（2026-09-05 修订：原 composer 工具区 `Paperclip` 按钮）；main `dialog.showOpenDialog({properties:["openFile","multiSelections"]})`；preload/shim 同模式 |
 
 ## 4. 展示
