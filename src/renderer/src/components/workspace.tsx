@@ -75,7 +75,7 @@ import {
   markdownRewrittenImagePath,
   relativeImageRewrite,
 } from "./markdown-image"
-import { createPortal } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 import { ModelSwitcherBar } from "./model-switcher"
 import { CodeView } from "./code-view"
 import { buildHtmlPreviewDocument } from "./html-preview"
@@ -228,13 +228,60 @@ export function Workspace() {
     setDragKey(null)
     setDragSlot(null)
   }
+  /** 插入位几何计算（design-tab-drag-rename §1，dragover 与 dragend 兜底共用，
+   *  项目行判定水平化）：clientX 对 .tab rects——左/右 25% 边缘带换位，中间
+   *  50% 滞回带保持当前插入位（null）——预览换位后 Tab 移位，滞回带吸收移位量
+   *  防抖。光标不在任何 Tab 内（Tab 间空隙）= 最近边界；末位 Tab 右半以远全部
+   *  区域（含条尾）= 末位（base.length）；占位 Tab 跳过 = 悬停占位维持。
+   *  命中元素经 key 反查其在 base 的真实下标（review 2026-09-22：原
+   *  「i < slot ? i : i-1」位置算术只对连续前缀成立——溢出切片后可见集
+   *  非连续（保位项穿插/中段项移除），DOM 序 ≠ base 序，位置算术会落错槽
+   *  甚至静默 no-op；保位/溢出未激活的常规路径下两法等价） */
+  function tabSlotAt(clientX: number): number | null {
+    const els = tabbarRef.current?.querySelectorAll<HTMLElement>(".tab")
+    if (!els) return null
+    const EDGE_BAND = 0.25
+    const baseIndexOf = new Map(base.map((tb, i) => [tb.key, i] as const))
+    let next: number | null = null
+    let hit = false
+    for (let i = 0; i < els.length; i++) {
+      const rect = els[i]!.getBoundingClientRect()
+      if (els[i]!.dataset.tabKey === dragKey) {
+        // 悬停占位 Tab = 维持当前插入位
+        if (clientX >= rect.left && clientX <= rect.right) hit = true
+        continue
+      }
+      // 可见非拖拽项必属 base（占位项已 continue），查无属不可达防御
+      const baseIdx = baseIndexOf.get(els[i]!.dataset.tabKey ?? "")
+      if (baseIdx == null) continue
+      if (clientX < rect.left) {
+        // Tab 间空隙/首 Tab 左侧：最近边界 = 插到该 Tab 前
+        next = baseIdx
+        hit = true
+        break
+      }
+      if (clientX <= rect.right) {
+        hit = true
+        if (clientX < rect.left + rect.width * EDGE_BAND) next = baseIdx
+        else if (clientX > rect.right - rect.width * EDGE_BAND) next = baseIdx + 1
+        break
+      }
+    }
+    if (!hit) return base.length
+    return next
+  }
+
   /** dragend 提交：按松手时预览 DOM 序整体重排（所见即所得）——读 tabbar 容器
    *  内 .tab 的 data-tab-key 顺序调 applyTabOrder，不经 slot 换算。
    *  移动分支（design-session-tab-drag-move §2.1）：拖放目标非空 = 预览是
    *  "移动"，任意释放位置都提交移动（dragend 恒触发，同重排序提交语义）；
    *  进行中会话先挂二次确认。登记与 dragend 源一致性校验（纵深加固，
-   *  review）：非本 Tab 的 dragend 不消费异常残留的登记/目标，照常重排序。 */
-  const handleDragEnd = () => {
+   *  review）：非本 Tab 的 dragend 不消费异常残留的登记/目标，照常重排序。
+   *  重排序分支（§1 修订）：条内松手先按松手坐标重算插入位并 flush 预览——
+   *  预览经 dragover 节拍（350ms±200ms）更新，快甩松手早于下一拍时预览滞后
+   *  一拍，按最后预览提交会落错位；重算后落位 = 松手位置所见。条外松手沿用
+   *  最后预览（与 dragover 作用域一致）；无坐标（falsy）不重算 */
+  const handleDragEnd = (e: DragEvent<HTMLDivElement>) => {
     const drag = store.draggingChatTab
     const moveDir = drag ? store.takeSessionDropTarget() : null
     if (drag && moveDir && moveDir !== drag.directory && dragKey === `chat:${drag.sessionID}`) {
@@ -245,6 +292,14 @@ export function Workspace() {
       }
       endDrag()
       return
+    }
+    if (dragKey && tabbarRef.current) {
+      const { clientX: x, clientY: y } = e
+      const rect = tabbarRef.current.getBoundingClientRect()
+      if ((x || y) && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        const next = tabSlotAt(x)
+        if (next != null) flushSync(() => setDragSlot(next))
+      }
     }
     if (tabbarRef.current) {
       const keys = [...tabbarRef.current.querySelectorAll<HTMLElement>(".tab")]
@@ -409,55 +464,20 @@ export function Workspace() {
       <div
         ref={tabbarRef}
         className="tabbar"
+        // 拖放移动手势标记（design-session-tab-drag-move §2.6 修订）：chat 拖拽
+        // 进行中把 Tab 条标记为 "self"（悬停回 Tab 条 = 放回排序手势）——
+        // dragend 落点兜底按此重放 disarm 判定（行内 dragover 漏拍时补齐）
+        data-move-gesture={store.draggingChatTab ? "self" : undefined}
         onDragOver={(ev) => {
           if (!dragKey) return
           // 悬停回 Tab 条 = 显式"放回排序"手势（design-session-tab-drag-move
           // §2.1）：清移动目标，预览切回插入位；无拖放登记（非 chat 拖拽/桩）时跳过
           if (store.sessionDropTarget != null) store.setSessionDropTarget(null)
           // 容器整体为合法落区（含 Tab 间空隙、条尾空白/"+"按钮、占位 Tab）：
-          // dragover preventDefault 让预览插入位在整条区域连续生效。插入位按
-          // 光标 X 几何计算（边缘带判定，项目行判定水平化）：光标落入某 Tab
-          // 左/右 25% 区域 = 换位（插其前/后），中间 50% 滞回带保持当前插入位
-          // ——预览换位后 Tab 移位，滞回带吸收移位量防抖。光标不在任何 Tab 内
-          // （Tab 间空隙）= 最近边界；末位 Tab 右半以远全部区域（含条尾）= 末位；
-          // 占位 Tab 跳过 = 悬停占位维持当前插入位。同值保留旧引用 bail out
+          // dragover preventDefault 让预览插入位在整条区域连续生效
           ev.preventDefault()
           ev.dataTransfer.dropEffect = "move"
-          const EDGE_BAND = 0.25
-          const els = ev.currentTarget.querySelectorAll<HTMLElement>(".tab")
-          // 命中元素经 key 反查其在 base 的真实下标（review 2026-09-22：原
-          // 「i < slot ? i : i-1」位置算术只对连续前缀成立——溢出切片后可见集
-          // 非连续（保位项穿插/中段项移除），DOM 序 ≠ base 序，位置算术会落错槽
-          // 甚至静默 no-op；保位/溢出未激活的常规路径下两法等价）
-          const baseIndexOf = new Map(base.map((tb, i) => [tb.key, i] as const))
-          // next = null 且命中过 Tab（hit）= 中带/悬停占位：维持当前插入位不动；
-          // 未命中任何 Tab = 条尾区域：末位（两态共用 null 会把中带误判成末位）
-          let next: number | null = null
-          let hit = false
-          for (let i = 0; i < els.length; i++) {
-            const rect = els[i]!.getBoundingClientRect()
-            if (els[i]!.dataset.tabKey === dragKey) {
-              // 悬停占位 Tab = 维持当前插入位
-              if (ev.clientX >= rect.left && ev.clientX <= rect.right) hit = true
-              continue
-            }
-            // 可见非拖拽项必属 base（占位项已 continue），查无属不可达防御
-            const baseIdx = baseIndexOf.get(els[i]!.dataset.tabKey ?? "")
-            if (baseIdx == null) continue
-            if (ev.clientX < rect.left) {
-              // Tab 间空隙/首 Tab 左侧：最近边界 = 插到该 Tab 前
-              next = baseIdx
-              hit = true
-              break
-            }
-            if (ev.clientX <= rect.right) {
-              hit = true
-              if (ev.clientX < rect.left + rect.width * EDGE_BAND) next = baseIdx
-              else if (ev.clientX > rect.right - rect.width * EDGE_BAND) next = baseIdx + 1
-              break
-            }
-          }
-          if (!hit) next = base.length
+          const next = tabSlotAt(ev.clientX)
           if (next != null) setDragSlot((prev) => (prev === next ? prev : next))
         }}
         onDrop={(ev) => {

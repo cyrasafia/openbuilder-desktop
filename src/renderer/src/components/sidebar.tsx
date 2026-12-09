@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent } from "react"
+import { flushSync } from "react-dom"
 import { FolderGit2, FolderPlus, LoaderCircle, Plus, Settings, Trash2, TriangleAlert, X } from "lucide-react"
 import { useI18n, useStore } from "../app"
 import { ConfirmDialog } from "./confirm-dialog"
@@ -226,13 +227,62 @@ function ProjectTree() {
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [dragSlot, setDragSlot] = useState<number | null>(null)
   const treeRef = useRef<HTMLDivElement | null>(null)
+
+  /** 插入位几何计算（design-layout §3，dragover 与 dragend 兜底共用）：clientY
+   *  对 .project-row rects——光标落入某行的上/下 25% 区域 = 换位（插其前/后），
+   *  中间 50% 滞回带保持当前插入位（null）——相比中线判定（50% 行程才翻转）
+   *  换位行程减半，滞回带防抖。光标不在任何行内（行间空隙）= 最近边界；
+   *  末行以下全部区域 = 末位（base.length）；占位行跳过 = 悬停占位维持 */
+  function treeSlotAt(clientY: number): number | null {
+    const rows = treeRef.current?.querySelectorAll<HTMLElement>(".tree-row.project-row")
+    if (!rows) return null
+    const EDGE_BAND = 0.25
+    let next: number | null = null
+    let hit = false
+    for (let i = 0; i < rows.length; i++) {
+      const rect = rows[i]!.getBoundingClientRect()
+      if (previewEntries[i]?.key === dragKey) {
+        // 悬停占位行 = 维持当前插入位
+        if (clientY >= rect.top && clientY <= rect.bottom) hit = true
+        continue
+      }
+      if (clientY < rect.top) {
+        // 行间空隙/首行上方：最近边界 = 插到该行前
+        next = i < slot ? i : i - 1
+        hit = true
+        break
+      }
+      if (clientY <= rect.bottom) {
+        hit = true
+        const baseIdx = i < slot ? i : i - 1
+        if (clientY < rect.top + rect.height * EDGE_BAND) next = baseIdx
+        else if (clientY > rect.bottom - rect.height * EDGE_BAND) next = baseIdx + 1
+        break
+      }
+    }
+    if (!hit) return base.length
+    return next
+  }
+
   const endDrag = () => {
     setDragKey(null)
     setDragSlot(null)
   }
   /** dragend 提交：按松手时预览 DOM 序整体重排（所见即所得）——读 tree 容器
-   *  内 .project-group 的 data-entry-key 顺序调 applyEntryOrder，不经 slot 换算。 */
-  const handleDragEnd = () => {
+   *  内 .project-group 的 data-entry-key 顺序调 applyEntryOrder，不经 slot 换算。
+   *  （§修订）列表内松手先按松手坐标重算插入位并 flush 预览——预览经 dragover
+   *  节拍（350ms±200ms）更新，快甩松手早于下一拍时预览滞后一拍，按最后预览
+   *  提交会落错位；重算后落位 = 松手位置所见。列表外松手沿用最后预览（与
+   *  dragover 作用域一致）；无坐标（falsy）不重算 */
+  const handleDragEnd = (e: ReactDragEvent<HTMLDivElement>) => {
+    if (dragKey && treeRef.current) {
+      const { clientX: x, clientY: y } = e
+      const rect = treeRef.current.getBoundingClientRect()
+      if ((x || y) && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        const next = treeSlotAt(y)
+        if (next != null) flushSync(() => setDragSlot(next))
+      }
+    }
     if (treeRef.current) {
       const keys = [...treeRef.current.querySelectorAll<HTMLElement>(".project-group")]
         .map((el) => el.dataset.entryKey)
@@ -260,6 +310,42 @@ function ProjectTree() {
     dragKey && dragIdx >= 0 && slot >= 0 && slot !== dragIdx
       ? [...base.slice(0, slot), entries[dragIdx]!, ...base.slice(slot)]
       : entries
+
+  // 会话拖放移动的行级手势标记（design-session-tab-drag-move §2.6 修订）：渲染期
+  // 算好每行对当前拖拽的手势——合法目标行 = 目标目录（dragover 主路径 arm 不变，
+  // 兜底补 arm 用）；会话当前目录行 = "self"（放回原处手势，兜底补 disarm 用）；
+  // 无关行（他项目/移动在途/无拖拽）= 无标记。判定与行 dragover 同源（dragScopeOf
+  // 实时值），随 store emit 重算
+  const chatDrag = store.draggingChatTab
+  const chatDragScope = chatDrag ? dragScopeOf(store, chatDrag) : null
+  const moveGestureOf = (projectId: string, directory: string): string | undefined => {
+    if (!chatDrag || !chatDragScope || store.isSessionMoving(chatDrag.sessionID)) return undefined
+    if (projectId !== chatDragScope.projectId) return undefined
+    return directory === chatDragScope.directory ? "self" : directory
+  }
+
+  // drop 缺席兜底（design-session-tab-drag-move §2.6 修订）：HTML 拖放处理模型按
+  // 节拍循环（350ms±200ms）派发 dragover——快速甩入目标行立刻松手时，行 dragover
+  // 未运行、目标未 arm，dragend 提交落空（表现为快甩不移动、悬停一拍才移动）。
+  // dragend 恒触发且携松手坐标：按松手位置重放行级判定——命中合法行补 arm
+  // （覆盖滞后的旧 arm），命中当前目录行补 disarm，未命中保持现状（粘滞语义）。
+  // capture 级先于源 Tab 的 React onDragEnd 提交（file-ref 兜底同款不变量）；
+  // elementFromPoint 存在性守卫（jsdom 未实现）；无坐标（falsy）不判位
+  useEffect(() => {
+    const onDragEnd = (e: DragEvent) => {
+      const drag = store.draggingChatTab
+      if (!drag || store.isSessionMoving(drag.sessionID)) return
+      const { clientX: x, clientY: y } = e
+      if (!x && !y) return
+      if (typeof document.elementFromPoint !== "function") return
+      const gesture = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-move-gesture]")?.dataset
+        .moveGesture
+      if (gesture === "self") store.setSessionDropTarget(null)
+      else if (gesture && gesture !== store.sessionDropTarget) store.setSessionDropTarget(gesture)
+    }
+    window.addEventListener("dragend", onDragEnd, true)
+    return () => window.removeEventListener("dragend", onDragEnd, true)
+  }, [store])
 
   /** 选 entry 行（主工作区入口，worktree 态点击 = 回主工作区——openProject 内含切回） */
   const selectEntry = (key: string) => {
@@ -295,42 +381,10 @@ function ProjectTree() {
         onDragOver={(ev) => {
           if (!dragKey) return
           // 容器整体为合法落区（含 worktree 行/行间空隙/列表空白/占位行）：
-          // dragover preventDefault 让预览插入位在整个列表区域连续生效。
-          // 插入位按光标 Y 几何计算（边缘带判定）：光标落入某行的上/下 25%
-          // 区域 = 换位（插其前/后），中间 50% 滞回带保持当前插入位——
-          // 相比中线判定（50% 行程才翻转）换位行程减半，滞回带防抖。
-          // 光标不在任何行内（行间空隙）= 最近边界；末行以下全部区域 = 末位；
-          // 占位行跳过 = 悬停占位维持当前插入位。同值保留旧引用，React bail out
+          // dragover preventDefault 让预览插入位在整个列表区域连续生效
           ev.preventDefault()
           ev.dataTransfer.dropEffect = "move"
-          const EDGE_BAND = 0.25
-          const rows = ev.currentTarget.querySelectorAll<HTMLElement>(".tree-row.project-row")
-          // next = null 且命中过行（hit）= 中带/悬停占位：维持当前插入位不动；
-          // 未命中任何行 = 光标在末行以下全部区域：末位
-          let next: number | null = null
-          let hit = false
-          for (let i = 0; i < rows.length; i++) {
-            const rect = rows[i]!.getBoundingClientRect()
-            if (previewEntries[i]?.key === dragKey) {
-              // 悬停占位行 = 维持当前插入位
-              if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) hit = true
-              continue
-            }
-            if (ev.clientY < rect.top) {
-              // 行间空隙/首行上方：最近边界 = 插到该行前
-              next = i < slot ? i : i - 1
-              hit = true
-              break
-            }
-            if (ev.clientY <= rect.bottom) {
-              hit = true
-              const baseIdx = i < slot ? i : i - 1
-              if (ev.clientY < rect.top + rect.height * EDGE_BAND) next = baseIdx
-              else if (ev.clientY > rect.bottom - rect.height * EDGE_BAND) next = baseIdx + 1
-              break
-            }
-          }
-          if (!hit) next = base.length
+          const next = treeSlotAt(ev.clientY)
           if (next != null) setDragSlot((prev) => (prev === next ? prev : next))
         }}
         onDrop={(ev) => {
@@ -357,6 +411,7 @@ function ProjectTree() {
                   (store.sessionDropTarget === e.project.worktree ? " drop-target" : "")
                 }
                 data-scope-cursor={cursor ? "" : undefined}
+                data-move-gesture={moveGestureOf(e.project.id, e.project.worktree)}
                 draggable
                 onClick={() => selectEntry(e.key)}
                 onDragStart={(ev) => {
@@ -451,6 +506,7 @@ function ProjectTree() {
                       (store.sessionDropTarget === w.directory ? " drop-target" : "")
                     }
                     data-scope-cursor={wsCursor ? "" : undefined}
+                    data-move-gesture={moveGestureOf(e.project.id, w.directory)}
                     onClick={() => {
                       if (deleting) return
                       selectWorkspace(e.project.id, w.directory)

@@ -38,6 +38,8 @@ dragover 挂在 `.tree` 容器上（行级无 dragover），按光标 Y 遍历�
 
 提交内容 = **松手时预览 DOM 序**：读 tree 容器内 `.project-group` 的 `data-entry-key` 顺序，调 `store.applyEntryOrder(keys)` **整体重排** opened 数组——所见即所得。
 
+**2026-12-09 修订（节拍滞后修正）**：HTML 拖放处理模型按节拍循环（350ms±200ms）派发 dragover，快甩松手早于下一拍时预览滞后一拍——按最后预览提交会落错位。列表内松手改为先按松手坐标重算插入位（`treeSlotAt`，与 dragover 共用同一几何函数——边缘带/滞回/末位判定单源化）并 `flushSync` 刷新预览，再按预览 DOM 序提交（落位 = 松手位置所见）；列表外松手沿用最后预览（与 dragover 作用域一致），无坐标（falsy）不重算。同日 design-session-tab-drag-move §2.6（移动目标 arming 兜底）与 design-tab-drag-rename §1（Tab 条同法）
+
 - **不经 slot→目标键换算**：第一版按闭包里的 slot 推导目标键/前后插，与最后一次 dragover 的 setState 提交存在竞态窗口（预览已渲染新位、drop 闭包还持旧 slot），同样产生预览/落点不一致。DOM 是用户看到的唯一事实，直接读它提交
 - `applyEntryOrder` 防御：keys 去重（重复键会写坏 opened）；未覆盖的键（拖拽中快照变化）按原相对顺序追加，不复活已关 entry；顺序无变化 no-op 不落盘
 - `onDrop` 仅保留 preventDefault（屏蔽浏览器对拖拽数据的默认处理）；容器 dragover 的 preventDefault 不再承担"保证 drop 触发"职责，只服务于预览几何连续生效
