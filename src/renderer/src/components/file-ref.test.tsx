@@ -5,7 +5,7 @@
  */
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { Part } from "@shared/api-types"
 import {
   atMentionQuery,
@@ -366,5 +366,144 @@ describe("文件拖拽引用实时预览（design-file-reference §3.3 修订）
     const zone = screen.getByTestId("zone")
     fireEvent.dragOver(zone, { dataTransfer: { types: ["text/plain"], getData: () => "" } })
     expect(screen.getByTestId("chips-slot").querySelector(".ref-chip")).toBeNull()
+  })
+})
+
+describe("drop 缺席兜底提交（design-file-reference §3.3 修订二）", () => {
+  const ref = { path: "src/a.ts", absolute: "/repo/src/a.ts", filename: "a.ts", isDir: false }
+
+  /** zoneRef 接线 Harness：innerClass = 面内注入带类名元素（专注守卫用例） */
+  function Harness({ innerClass }: { innerClass?: string }) {
+    const zoneRef = useRef<HTMLDivElement>(null)
+    const refInput = useFileRefInput({
+      refKey: "s1",
+      directory: "/repo",
+      onRemoveAtToken: () => {},
+      zoneRef,
+    })
+    return (
+      <div ref={zoneRef} data-testid="zone" {...refInput.dragProps}>
+        <div data-testid="chips-slot">{refInput.chips}</div>
+        {innerClass && <div data-testid="inner" className={innerClass} />}
+      </div>
+    )
+  }
+
+  /** jsdom 原始 elementFromPoint（可能未实现 = undefined）——逐例还原直接赋值桩 */
+  const originalFromPoint = document.elementFromPoint
+
+  /** dragend 事件构建：RTL fireEvent.dragEnd 不透传 clientX/clientY——经
+   *  createEvent 构建后 defineProperty 注入（事件实例原型访问器可被遮蔽） */
+  function fireDragEnd(target: Element, coords: { x?: number; y?: number }, dropEffect: string) {
+    const ev = createEvent.dragEnd(target, { dataTransfer: { dropEffect } })
+    Object.defineProperty(ev, "clientX", { value: coords.x })
+    Object.defineProperty(ev, "clientY", { value: coords.y })
+    fireEvent(target, ev)
+  }
+
+  beforeEach(() => {
+    addFileRef.mockClear()
+    storeStub = { addFileRef, removeFileRef: vi.fn(), fileRefsFor: vi.fn(() => []) }
+  })
+  afterEach(() => {
+    setDraggingFileRef(null)
+    document.elementFromPoint = originalFromPoint
+  })
+
+  it("drop 未派发（快甩松手）：dragend 落点在会话面内 → 按带外负载补提交", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    // 登记源 = dragend 目标（生产 = FileRow 行，dragend 恒在源节点派发）
+    setDraggingFileRef(ref, zone)
+    document.elementFromPoint = () => zone
+    // 无 dragover（松手早于下一次拖放节拍）；dragend 携「操作 none」+ 面内坐标
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).toHaveBeenCalledWith("s1", ref)
+  })
+
+  it("源不一致（源行已卸载的残留负载）不补提交且清登记", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    // 源元素是 detached 节点 ≠ dragend 目标（如 Tab 拖拽在会话面内取消松手）
+    setDraggingFileRef(ref, document.createElement("div"))
+    document.elementFromPoint = () => zone
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+    // 清登记生效：同条件再触发仍不消费
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("松手在会话面外不补提交（拖出取消语义不变）", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    // 落点元素不属于 zoneRef（面外元素）→ 不补
+    document.elementFromPoint = () => document.createElement("div")
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("落点命不到元素（elementFromPoint null，如视口外）不补提交", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    document.elementFromPoint = () => null
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("无坐标的 dragend 不判位", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    const fromPoint = vi.fn(() => zone)
+    document.elementFromPoint = fromPoint as unknown as typeof document.elementFromPoint
+    fireDragEnd(zone, {}, "none")
+    expect(fromPoint).not.toHaveBeenCalled()
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("drop 正常派发过（dragend dropEffect 非 none）不重复补提交", () => {
+    render(<Harness />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    document.elementFromPoint = () => zone
+    fireDragEnd(zone, { x: 40, y: 40 }, "copy")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("松手在专注面板内不补提交（design-focus-mode §6.2 零效果）", () => {
+    render(<Harness innerClass="focus-composer" />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    document.elementFromPoint = () => screen.getByTestId("inner")
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("松手在专注抑制面（opening/on 相位根类）内不补提交", () => {
+    render(<Harness innerClass="focus-suppressing" />)
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    document.elementFromPoint = () => screen.getByTestId("inner")
+    fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    expect(addFileRef).not.toHaveBeenCalled()
+  })
+
+  it("capture 级监听先于源侧 dragend 清登记——源 dragend 先清负载仍可补提交", () => {
+    render(<Harness />)
+    document.elementFromPoint = () => screen.getByTestId("zone")
+    const zone = screen.getByTestId("zone")
+    setDraggingFileRef(ref, zone)
+    // 模拟 FileRow：bubble 级 dragend 清带外登记（window capture 先于其运行）
+    const clear = () => setDraggingFileRef(null)
+    zone.addEventListener("dragend", clear)
+    try {
+      fireDragEnd(zone, { x: 40, y: 40 }, "none")
+    } finally {
+      zone.removeEventListener("dragend", clear)
+    }
+    expect(addFileRef).toHaveBeenCalledWith("s1", ref)
   })
 })

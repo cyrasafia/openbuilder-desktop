@@ -243,8 +243,9 @@ function FileRow({
           draggable
           onDragStart={(e) => {
             // 拖拽引用（design-file-reference §3.3）：自定义 MIME 携带 FileRef；
-            // 带外登记负载供 composer 悬停实时预览（dragover 阶段 getData 禁读）
-            setDraggingFileRef(fileRefOfNode(node))
+            // 带外登记负载供 composer 悬停实时预览（dragover 阶段 getData 禁读）；
+            // 源元素供兜底的 dragend 源一致性校验（§3.3 修订二）
+            setDraggingFileRef(fileRefOfNode(node), e.currentTarget)
             e.dataTransfer.setData(FILEREF_MIME, JSON.stringify(fileRefOfNode(node)))
             e.dataTransfer.effectAllowed = "copy"
           }}
@@ -295,8 +296,9 @@ function FileRow({
       draggable
       onDragStart={(e) => {
         // 拖拽引用（design-file-reference §3.3）：自定义 MIME 携带 FileRef；
-        // 带外登记负载供 composer 悬停实时预览（dragover 阶段 getData 禁读）
-        setDraggingFileRef(fileRefOfNode(node))
+        // 带外登记负载供 composer 悬停实时预览（dragover 阶段 getData 禁读）；
+        // 源元素供兜底的 dragend 源一致性校验（§3.3 修订二）
+        setDraggingFileRef(fileRefOfNode(node), e.currentTarget)
         e.dataTransfer.setData(FILEREF_MIME, JSON.stringify(fileRefOfNode(node)))
         e.dataTransfer.effectAllowed = "copy"
       }}

@@ -1165,6 +1165,7 @@ function GuidePage() {
   const refInput = useFileRefInput({
     refKey: directory,
     directory,
+    zoneRef: guideViewRef,
     onRemoveAtToken: (start, end) => {
       setDraft((d) => d.slice(0, start) + d.slice(end))
       requestAnimationFrame(() => guideTaRef.current?.setSelectionRange(start, start))
@@ -1806,6 +1807,7 @@ function ChatView({ sessionID }: { sessionID: string }) {
   const refInput = useFileRefInput({
     refKey: sessionID,
     directory: store.findSession(sessionID)?.directory ?? null,
+    zoneRef: chatViewRef,
     onRemoveAtToken: (start, end) => {
       setDraft((d) => d.slice(0, start) + d.slice(end))
       requestAnimationFrame(() => composerTaRef.current?.setSelectionRange(start, start))
