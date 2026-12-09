@@ -44,13 +44,17 @@ vi.mock("../app", () => ({
 }))
 // 引导页 composer 的重组件 mock 掉（本测试只关心磁贴快捷键/角标）
 vi.mock("./model-switcher", () => ({ ModelSwitcherBar: () => null }))
+/** 拖放接线用例注入的 dragProps（vi.mock 提升需经模块级变量间接引用；
+ *  默认空对象 = 不接线，磁贴/斜杠用例不派发 drag 事件无影响） */
+let refDragProps: Record<string, unknown> = {}
+let attachDragProps: Record<string, unknown> = {}
 vi.mock("./file-ref", () => ({
   FileRefChips: () => null,
   useFileRefInput: () => ({
     chips: null,
     picker: null,
     pickerButton: null,
-    dragProps: {},
+    dragProps: refDragProps,
     onKeyDown: () => false,
     onTextChange: () => {},
   }),
@@ -63,7 +67,7 @@ vi.mock("./attachments", () => ({
     chips: null,
     pickerButton: null,
     pasteProps: {},
-    fileDragProps: {},
+    fileDragProps: attachDragProps,
     notify: () => {},
   }),
   userImageParts: () => [],
@@ -175,6 +179,8 @@ function badges(): HTMLElement[] {
 beforeEach(() => {
   storeStub = makeStore()
   guideCommands = []
+  refDragProps = {}
+  attachDragProps = {}
   platform = "linux"
   // CommandHints 选中行跟随 scrollIntoView（jsdom 未实现，file-view.test 同例）
   Element.prototype.scrollIntoView = vi.fn()
@@ -846,5 +852,63 @@ describe("专注模式（design-focus-mode）", () => {
     storeStub = makeStore(focusStubs())
     rerender(<Workspace />)
     expect(document.querySelector(".focus-composer")).toBeNull()
+  })
+})
+
+describe("拖放接收面 = 引导页视图根（design-file-reference §3.3 修订 2026-12-08）", () => {
+  /** 视图根接线用例的 dragProps 间谍（beforeEach 已重置为空对象） */
+  function injectDragSpies() {
+    const refOver = vi.fn()
+    const refDrop = vi.fn()
+    const refLeave = vi.fn()
+    const attachOver = vi.fn()
+    const attachDrop = vi.fn()
+    refDragProps = { onDragOver: refOver, onDrop: refDrop, onDragLeave: refLeave }
+    attachDragProps = { onDragOver: attachOver, onDrop: attachDrop }
+    return { refOver, refDrop, refLeave, attachOver, attachDrop }
+  }
+
+  it("消息区/composer 外松手也接线：dragover/drop 冒泡至 .guide-view 根统一处理", () => {
+    const spies = injectDragSpies()
+    render(<Workspace />)
+    // dragover 在 composer 内（嵌套子元素）→ 冒泡到根，接线仍在（不双路处理：
+    // composer 自身不挂，根是唯一接点）
+    const composer = document.querySelector(".guide-composer")!
+    const dt = { types: ["application/x-openbuilder-fileref"], getData: () => "" }
+    fireEvent.dragOver(composer, { dataTransfer: dt })
+    expect(spies.refOver).toHaveBeenCalledTimes(1)
+    // drop 在视图根空白（guide-session 区，composer 外）→ 同一接点收到
+    fireEvent.drop(document.querySelector(".guide-session")!, { dataTransfer: dt })
+    expect(spies.refDrop).toHaveBeenCalledTimes(1)
+    // 两路 hook 均接线（MIME 过滤在 hook 内部——附件路对同事件同样收到）
+    expect(spies.attachOver).toHaveBeenCalledTimes(1)
+    expect(spies.attachDrop).toHaveBeenCalledTimes(1)
+    // dragleave 同接点
+    fireEvent.dragLeave(composer, { dataTransfer: dt })
+    expect(spies.refLeave).toHaveBeenCalledTimes(1)
+  })
+
+  it("专注期视图根不接收（design-focus-mode §6.2）：dragover/drop 早退零效果", () => {
+    const spies = injectDragSpies()
+    // 专注态记忆置位 → focusPhase 初值 "on"（引导页专注用例同源基建）
+    const focusMemo = new Set<string>()
+    focusMemo.add("/repo/a")
+    storeStub = makeStore({
+      focusModeFor: vi.fn((k: string) => focusMemo.has(k)),
+      setFocusMode: vi.fn((k: string, on: boolean) => {
+        if (on) focusMemo.add(k)
+        else focusMemo.delete(k)
+      }),
+    })
+    render(<Workspace />)
+    const dt = { types: ["application/x-openbuilder-fileref"], getData: () => "" }
+    const root = document.querySelector(".guide-view")!
+    // 返回 true = 未被 preventDefault——早退零效果（不接收，交默认行为）
+    expect(fireEvent.dragOver(root, { dataTransfer: dt })).toBe(true)
+    expect(fireEvent.drop(root, { dataTransfer: dt })).toBe(true)
+    expect(spies.refOver).not.toHaveBeenCalled()
+    expect(spies.refDrop).not.toHaveBeenCalled()
+    expect(spies.attachOver).not.toHaveBeenCalled()
+    expect(spies.attachDrop).not.toHaveBeenCalled()
   })
 })

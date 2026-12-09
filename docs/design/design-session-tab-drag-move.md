@@ -7,6 +7,9 @@
 >
 > 参考先例（按 AGENTS.md 约定检索 `../openbuilder/docs/design-*.md`）：移动端
 > 无 Tab 条与左栏（单会话路由），无拖放移动先例。
+>
+> **2026-12-09 修订（§2.6 drop 缺席兜底）**：快甩松手早于拖放节拍时行 dragover
+> 未拍、目标未 arm，dragend 提交落空——dragend 落点重放行级判定补齐，详见 §2.6。
 
 ## 1. 问题
 
@@ -103,6 +106,27 @@ Promise onConfirm loading 态承载停止耗时）：
 204 准入 / `session.moved` 旁路收敛 / 目标快照兜底 / relocateSession 单一
 写路径 / Tab·消息·草稿保留 / 激活跟随目标作用域——全部沿用
 design-session-tab-context-menu §2.5，本功能零增量。
+
+### 2.6 drop 缺席兜底（dragend 落点重放判定，2026-12-09 增）
+
+HTML 拖放处理模型按节拍循环（350ms±200ms）派发 dragover——快速甩入目标行
+立刻松手时，行 dragover 未运行、目标未 arm，dragend 提交落空（表现为快甩
+不移动、悬停一拍才移动；实测复现，与 design-file-reference §3.3 修订二同
+根因）。修法按松手位置**重放行级判定**：
+
+- **行渲染期标记手势**（`data-move-gesture`，随 store emit 重算）：合法目标
+  行 = 目标目录；会话当前目录行 = `"self"`（放回原处手势）；无关行（他项目/
+  移动在途/无拖拽）= 无标记。判定与行 dragover 完全同源（`dragScopeOf`
+  实时值）。Tab 条在 chat 拖拽进行中同法标记 `"self"`（放回排序手势）。
+- **ProjectTree 挂 capture 级 window dragend 监听**（先于源 Tab 的 React
+  onDragEnd 提交，file-ref 兜底同款不变量）：按松手坐标 `elementFromPoint`
+  重放判定——命中合法行补 arm（覆盖滞后的旧 arm），命中 `"self"` 行/Tab 条
+  补 disarm，未命中保持现状（粘滞语义不变）。
+- **守卫**：无登记/移动在途跳过；无坐标（falsy）不判位；`elementFromPoint`
+  存在性守卫（jsdom 未实现该 API）。
+- **已知边界**：松手到遮挡视口的外部应用窗口与面内取消同判（落点仍在视口
+  内，elementFromPoint 命中）——与 file-ref 兜底同型取舍（chip 可删/移动有
+  二次确认兜底）。
 
 ## 3. 不做的事
 

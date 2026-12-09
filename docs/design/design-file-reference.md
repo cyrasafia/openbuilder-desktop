@@ -51,17 +51,51 @@ export interface FileRef {
 - `FileContextMenu` 加项（文件/目录均可）：目标路由 = **激活 chat Tab 的 composer 优先**（sessionID 键），否则**引导页 composer**（作用域目录键）——当前激活为非 chat Tab 时引用落在引导页，用户经 Ctrl+T/关 Tab 回引导页可见 chip
 - FileNode → FileRef 直映射（path/absolute/name/type）
 
-### 3.3 文件树拖拽进输入框（2026-08-29 修订：实时预览 + 所见即所得）
+### 3.3 文件树拖拽进输入框（2026-08-29 修订：实时预览 + 所见即所得；2026-12-08 修订：接收面扩至视图根）
 
 > 初版为"drag-over 高亮 + drop 落位"。左栏项目行拖拽
 > （[design-project-drag-reorder.md](design-project-drag-reorder.md)）确立
 > **实时预览 + 所见即所得**模式后同日迁移：拖拽引用悬停 composer 即见将落位的
 > 占位 chip，松手落位与预览一致。初版整框 drop-active 高亮废弃（2026-08-31，
 > 占位 chip 已是落位指示，整框虚线冗余），落位判定从"松手才知道"变为"悬停即所见"。
+>
+> **2026-12-08 修订（接收面 = 视图根）**：原接收面仅 composer（输入框），要求
+> 拖到输入框附近才能松手；修订后 dragover/drop 接线移到**视图根**（`.chat-view` /
+> `.guide-view`）——中间栏会话面（消息流/空白/composer）任意位置松手即引用，
+> 占位 chip 悬停预览不变（悬停会话面任意处即见 chip 落位预演）。理由：输入框
+> 在视图底部且窄，从右栏文件树拖入的落点判定成本高；视图根接收面与"引用进
+> 当前会话"的语义一致（引用条在 composer 顶部，落位目标不变）。约束：①
+> composer 自身**不再挂** dragProps——嵌套双挂会让 drop 冒泡双路处理（附件
+> ingest 双入库）；接线只在视图根一处；② 专注期视图根不接收（`focusPhase !==
+> "off"` 早退，design-focus-mode §6.2——chips 为隐藏面，落位零效果；专注面板
+> 自身维持吞掉）；③ Tab 条不在接收面内（会话面之外，且 Tab 拖拽语义独立）。
+>
+> **2026-12-09 修订二（drop 缺席兜底提交）**：用户实测「拖动后立刻松手不引用，
+> 悬停片刻再松手才引用」。根因是平台行为而非接线错误：HTML 规范的拖放处理
+> 模型按节拍循环（350ms±200ms，实现随平台而异）更新「当前落点 + 当前拖拽
+> 操作」，松手判定用上一拍状态——快速甩入会话面立刻松手时，松手早于下一拍，
+> 浏览器按上一拍「当前操作 none」（指针当时还在源区域、无 dragover 被
+> preventDefault）判「拖拽失败」收尾，**drop 事件根本不派发**（onDrop 接线再
+> 正确也收不到）。修法：`useFileRefInput` 增 `zoneRef`（视图根），挂 **capture
+> 级** window dragend 监听（先于 FileRow 的 dragend 清登记，带外负载可读）——
+> dragend 携松手坐标，`elementFromPoint` 落点仍在会话面内（zoneRef contains）→
+> 按 `draggingFileRef` 补提交。守卫四条：① dragend 的 dropEffect 非 none 跳过
+> （drop 正常派发过，重复提交也被 `addFileRef` 按 absolute 去重吸收）；② **源
+> 一致性校验**（session-tab-drag-move 同型纵深加固）——登记源 ≠ dragend 源 =
+> 源行拖拽中途被卸载（SSE 树刷新 + 文件恰被外部删除）的残留负载（该 dragend
+> 派发到 detached 节点不经 window，登记未清），清除不消费；③ 松手在
+> `.focus-composer` / `.focus-suppressing` 内不补判（§6.2；closing 相位根类已
+> 移除、兜底仍生效——150ms 退出动画窗内完成拖入松手几乎不可达，不为此统一
+> 相位谓词）；④ 无坐标/全零坐标不判位。drop 权威提交路径不变。已知边界：
+> 悬停会话面内 Esc 原生取消、松手到遮挡视口的外部应用窗口，均与快甩失败同判
+> （dropEffect none + 落点仍在面内）——会误提交（chip 可 × 删）；快甩松手是
+> 主路径、二者罕见，与 session-tab-drag-move 的 dragend 恒提交取舍同型。
+> **覆盖面**：仅引用路（FILEREF_MIME，页内源 dragend 可用）——外部 OS 文件
+> 拖入（附件路）无源 dragend 与带外负载，兜底不覆盖，保留平台节拍语义。
 
 - FileRow `draggable`：dragstart `setData("application/x-openbuilder-fileref", JSON.stringify(FileRef))`（自定义 MIME，与 Tab 拖拽同约定，避免文本默认插入）+ **带外登记拖拽负载**（模块级 `setDraggingFileRef(ref)`，dragend 清除）——dragover 阶段浏览器禁读 `dataTransfer.getData`，悬停预览只能取 dragstart 登记的同页副本。跨窗口拖拽（多窗口实例）带外副本不跨 renderer：目标窗口无占位 chip（无任何预览指示），drop 仍正常提交——优雅降级（review 发现）
-- composer（chat + 引导页）dragover（识别自定义 MIME 才 preventDefault）+ **实时预览**：拖拽引用悬停即在引用条**末位**渲染**占位 chip**（`.ref-chip.pending`：虚线框 + 降不透明度，无 × 按钮——尚未是真实引用）——所见即所得，drop 落位与预览一致；absolute **已引用时不出占位**（`addFileRef` 按 absolute 去重，提交将是 no-op，占位如实反映"无变化"）；dragover 高频触发：同 absolute 保留旧引用 bail out
-- **提交仍挂 `drop`（与重排序"dragend 恒提交"取舍相反）**：引用是复制语义——松手在 composer 外/原生取消 = 用户取消，不应落位；drop 解析 dataTransfer（**权威负载**，字段校验同初版：缺字段/坏 JSON → 丢弃，不产出 file://undefined，带外副本仅用于预览不用于提交）→ `addFileRef`。占位清理：dragleave（真正离开 composer）+ drop + **dragend 兜底**（源元素 dragend 恒触发且冒泡，window 一次性监听）——Esc 原生取消等 dragleave 不可靠路径不残留幽灵 chip
+- 视图根（chat + 引导页）dragover（识别自定义 MIME 才 preventDefault）+ **实时预览**：拖拽引用悬停会话面任意位置即在引用条**末位**渲染**占位 chip**（`.ref-chip.pending`：虚线框 + 降不透明度，无 × 按钮——尚未是真实引用）——所见即所得，drop 落位与预览一致；absolute **已引用时不出占位**（`addFileRef` 按 absolute 去重，提交将是 no-op，占位如实反映"无变化"）；dragover 高频触发：同 absolute 保留旧引用 bail out
+- **提交主路径挂 `drop`（2026-12-09 修订二后面内取消经 dragend 兜底亦落位，见上）**：drop 解析 dataTransfer（**权威负载**，字段校验同初版：缺字段/坏 JSON → 丢弃，不产出 file://undefined，带外副本仅用于预览不用于提交）→ `addFileRef`。松手在会话面外仍 = 用户取消，不落位。占位清理：dragleave（真正离开视图根）+ drop + **dragend 兜底**（源元素 dragend 恒触发且冒泡，window 一次性监听）——Esc 原生取消等 dragleave 不可靠路径不残留幽灵 chip
 
 ## 4. 发送构造（守卫三处扩展，移植移动端 3R-A/6R-C/6R-D）
 
@@ -93,9 +127,9 @@ export interface FileRef {
 | `src/shared/message-merge.ts` | `mergeSnapshotIntoMessages` 快照入口过滤合成 text part（2026-09-02 修订） |
 | `src/shared/rest-client.ts` | `promptAsync` parts 类型放宽；`findFiles(query, directory)`；`sendCommand` 携带 parts |
 | `src/renderer/src/store/app-store.ts` | `FileRef` + `fileRefToFilePart` + `fileRefs` Map 及读写清理；`sendPrompt` refs 参数与 parts 构造；乐观消息扩 refs |
-| `src/renderer/src/components/file-ref.tsx` | 新：`FileRefChips`（含 `pending` 占位渲染）+ `useFileRefInput`（@ 浮层 hook，返回 picker/chips/onTextChange/onKeyDown/dragProps）+ `atMentionQuery` 纯函数 + drop 处理 helper + 拖拽负载带外登记 `setDraggingFileRef`；2026-08-29 修订：dragover 实时占位 chip 预览 + dragend 兜底清理 |
-| `src/renderer/src/components/workspace.tsx` | composer 接线（chip 条、@ 触发、drop）；send() 守卫与 parts 扩展；user 气泡 chip 渲染 |
-| `src/renderer/src/components/file-panel.tsx` | 右键菜单项 + FileRow draggable（dragstart 带外登记负载、dragend 清除） |
+| `src/renderer/src/components/file-ref.tsx` | 新：`FileRefChips`（含 `pending` 占位渲染）+ `useFileRefInput`（@ 浮层 hook，返回 picker/chips/onTextChange/onKeyDown/dragProps）+ `atMentionQuery` 纯函数 + drop 处理 helper + 拖拽负载带外登记 `setDraggingFileRef`；2026-08-29 修订：dragover 实时占位 chip 预览 + dragend 兜底清理；2026-12-09 修订二：`zoneRef` 参数 + capture 级 dragend drop 缺席兜底提交 |
+| `src/renderer/src/components/workspace.tsx` | composer 接线（chip 条、@ 触发）；send() 守卫与 parts 扩展；user 气泡 chip 渲染。2026-12-08 修订：dragover/drop/dragleave 接线从 composer 上移到视图根（ChatView + 引导页同构，专注期早退不接收） |
+| `src/renderer/src/components/file-panel.tsx` | 右键菜单项 + FileRow draggable（dragstart 带外登记负载、dragend 清除）；修订二：dragstart 另登记源元素（兜底源一致性校验） |
 | `src/renderer/src/i18n/index.ts` | `fileRefToSession` / `fileRefNoMatch` 等 |
 | `src/renderer/src/styles/app.css` | `.ref-chips` / `.ref-chip` / `.ref-chip.pending` 占位 / `.file-ref-picker` |
 | 测试 | `atMentionQuery` 纯函数；`fileRefToFilePart`；store（增删去重/清理挂点/sendPrompt parts/纯引用守卫）；组件（chips 渲染删除、picker 键盘交互） |
@@ -103,7 +137,8 @@ export interface FileRef {
 ## 8. 验收（对齐 spec #4）
 
 - 三入口各添加一个文件 + 一个目录（@ 仅文件），chip 正确、× 可删
-- 文件树拖拽悬停 composer 即见引用条末位占位 chip（虚线降透明），松手落位与预览一致；已引用文件悬停不出占位；拖离/Esc 取消不残留占位
+- 文件树拖拽悬停会话面（消息流/空白/composer）任意位置即见引用条末位占位 chip（虚线降透明），松手落位与预览一致；已引用文件悬停不出占位；拖离/Esc 取消不残留占位；专注模式拖放零效果
+- 快速甩入会话面立刻松手（早于拖放节拍、drop 未派发）经 dragend 兜底照常引用（§3.3 修订二）；悬停后松手走 drop 正常提交；面内 Esc 原生取消同样会经兜底落真实 chip（可 × 删，修订二已知边界）
 - 纯引用可发送；server 端 AI 收到文件/目录内容（Read tool 注入）；**回显气泡只见用户文本 + 文件名 chip，不见注入内容**（合成 part 过滤，§5）
 - 引用 + 文本混合发送 parts 序列正确；斜杠命令携带引用
 - user 气泡（乐观 + 回灌）渲染引用 chip；文本文件 chip 点击开文件 Tab；目录/data: chip 不可点；图片/PDF 引用回显为文件名 chip（附件回灌型）

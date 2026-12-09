@@ -6,7 +6,7 @@
  * - 悬停回 Tab 条清移动目标（预览切回排序）。
  * 桩体系同 workspace-rename.test.tsx（重组件 mock + 直读 storeStub）。
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Workspace } from "./workspace"
 import { ResizeObserverStub } from "./resize-observer-stub"
@@ -318,5 +318,77 @@ describe("会话 Tab 拖放移动（dragend 提交分派）", () => {
 
     expect(storeStub.moveSession).not.toHaveBeenCalled()
     expect(storeStub.applyTabOrder).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("drop 缺席兜底（design-session-tab-drag-move §2.6 修订 + design-tab-drag-rename §1 修订）", () => {
+  /** jsdom 原始 elementFromPoint（未实现 = undefined）——逐例还原直接赋值桩 */
+  const originalFromPoint = document.elementFromPoint
+
+  /** dragend 事件构建：RTL fireEvent.dragEnd 不透传 clientX/clientY——经
+   *  createEvent 构建后 defineProperty 注入（file-ref 兜底用例同款绕法） */
+  function fireDragEnd(target: Element, coords: { x?: number; y?: number }) {
+    const ev = createEvent.dragEnd(target, {})
+    Object.defineProperty(ev, "clientX", { value: coords.x })
+    Object.defineProperty(ev, "clientY", { value: coords.y })
+    fireEvent(target, ev)
+  }
+
+  afterEach(() => {
+    document.elementFromPoint = originalFromPoint
+    vi.restoreAllMocks()
+  })
+
+  it("Tab 条 self 手势标记：chat 拖拽进行中渲染，随登记消失", () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    storeStub.draggingChatTab = { sessionID: "s1", projectId: "p1", directory: DIR_A }
+    render(<Workspace />)
+    expect((document.querySelector(".tabbar") as HTMLElement).dataset.moveGesture).toBe("self")
+
+    // 无登记（项目行自身拖拽排序等）：标记消失（渲染期计算随 store emit 重算）
+    cleanup()
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    expect((document.querySelector(".tabbar") as HTMLElement).dataset.moveGesture).toBeUndefined()
+  })
+
+  it("快甩松手：条内松手按坐标重算插入位（无 dragover 预览）→ 落位与松手位置一致", () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A), chatTab("chat:s2", "标题B", DIR_A)])
+    render(<Workspace />)
+    // 行几何：Tab 条 [0,300]×[0,40]；Tab A [0,100]、Tab B [100,200]（jsdom 无布局，全量桩）
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tabbar"))
+        return { left: 0, top: 0, right: 300, bottom: 40, width: 300, height: 40 } as DOMRect
+      const i = ["chat:s1", "chat:s2"].indexOf(this.dataset.tabKey ?? "")
+      if (i < 0) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } as DOMRect
+      return { left: i * 100, top: 0, right: i * 100 + 100, bottom: 40, width: 100, height: 40 } as DOMRect
+    })
+    const tab = dragStartTab("标题A")
+    // 无 dragover（节拍滞后）→ 预览滞留原序；松手在 Tab B 右缘外带（x=185 →
+    // baseIdx+1 = 1）：dragend 重算 slot=1 → flush 预览 [B, A] → 按预览 DOM 序提交
+    fireDragEnd(tab, { x: 185, y: 20 })
+    expect(storeStub.applyTabOrder).toHaveBeenCalledWith(["chat:s2", "chat:s1"])
+    expect(storeStub.moveSession).not.toHaveBeenCalled()
+  })
+
+  it("条外松手沿用最后预览（dragover 作用域一致，不重算）", () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A), chatTab("chat:s2", "标题B", DIR_A)])
+    const { container } = render(<Workspace />)
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("tabbar"))
+        return { left: 0, top: 0, right: 300, bottom: 40, width: 300, height: 40 } as DOMRect
+      const i = ["chat:s1", "chat:s2"].indexOf(this.dataset.tabKey ?? "")
+      if (i < 0) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } as DOMRect
+      return { left: i * 100, top: 0, right: i * 100 + 100, bottom: 40, width: 100, height: 40 } as DOMRect
+    })
+    const tab = dragStartTab("标题A")
+    // dragover 已把预览推到末位（x=290 越过全部 Tab → 末位）
+    fireEvent.dragOver(container.querySelector(".tabbar") as HTMLElement, {
+      clientX: 290,
+      dataTransfer: DT(),
+    })
+    // 松手在条外（y=100 超出条高）→ 不重算，按最后预览（[B, A]）提交
+    fireDragEnd(tab, { x: 290, y: 100 })
+    expect(storeStub.applyTabOrder).toHaveBeenCalledWith(["chat:s2", "chat:s1"])
   })
 })

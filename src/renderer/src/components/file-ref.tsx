@@ -7,6 +7,7 @@ import {
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { FileText, Folder, X } from "lucide-react"
 import { useI18n, useStore } from "../app"
@@ -21,12 +22,18 @@ export const FILEREF_MIME = "application/x-openbuilder-fileref"
  * 拖拽中引用的带外登记（design-file-reference §3.3 修订）：dragover 阶段浏览器
  * 禁读 `dataTransfer.getData`，composer 悬停实时预览只能取 dragstart 登记的
  * 同页副本；dragend 由 FileRow 清除（drop 提交仍以 dataTransfer 解析为权威）。
+ * 修订二兜底另记源元素做 dragend 源一致性校验（session-tab-drag-move 同型
+ * 纵深加固）：源行拖拽中途被卸载（SSE 树刷新 + 文件恰被外部删除）时 dragend
+ * 派发到 detached 节点不经 window，登记残留——无校验则后续无关 dragend
+ * （如 Tab 拖拽在会话面内取消松手）会误消费陈旧负载。
  */
 let draggingFileRef: FileRef | null = null
+let draggingSource: Element | null = null
 
-/** FileRow dragstart 登记拖拽负载 / dragend 传 null 清除（file-panel 调用） */
-export function setDraggingFileRef(ref: FileRef | null) {
+/** FileRow dragstart 登记拖拽负载（携源元素）/ dragend 传 null 清除（file-panel 调用） */
+export function setDraggingFileRef(ref: FileRef | null, source?: Element) {
   draggingFileRef = ref
+  draggingSource = ref ? (source ?? null) : null
 }
 
 /**
@@ -206,6 +213,8 @@ export function useFileRefInput(opts: {
   refKey: string
   directory: string | null
   onRemoveAtToken: (start: number, end: number) => void
+  /** 拖放接收面根（视图根）——drop 缺席兜底的松手落点判定基准（§3.3 修订二） */
+  zoneRef?: RefObject<HTMLElement | null>
 }): {
   chips: ReactNode
   picker: ReactNode
@@ -229,7 +238,7 @@ export function useFileRefInput(opts: {
   } | null>(null)
   const seqRef = useRef(0)
   const timerRef = useRef<number | null>(null)
-  const { refKey, directory, onRemoveAtToken } = opts
+  const { refKey, directory, onRemoveAtToken, zoneRef } = opts
   const onRemoveAtTokenRef = useRef(onRemoveAtToken)
   onRemoveAtTokenRef.current = onRemoveAtToken
 
@@ -361,6 +370,40 @@ export function useFileRefInput(opts: {
     window.addEventListener("dragend", clear, { once: true })
     return () => window.removeEventListener("dragend", clear)
   }, [pending])
+
+  // drop 缺席兜底（§3.3 修订二，2026-12-09）：HTML 规范的拖放处理模型按节拍
+  // 循环（350ms±200ms）更新「当前落点 + 当前拖拽操作」，松手判定用上一拍的
+  // 状态——快速甩入会话面立刻松手时，松手早于下一拍，浏览器按上一拍「当前
+  // 操作 none」（指针当时还在源区域）判「拖拽失败」收尾，drop 事件根本不
+  // 派发（表现 = 立刻松手不引用，悬停一拍再松手才引用）。dragend 在源元素
+  // 恒触发且携松手坐标：松手仍在会话面内 → 按带外负载补提交。监听挂 capture
+  // 级——先于 FileRow 的 dragend 清登记，负载可读。drop 正常派发时 dragend
+  // 的 dropEffect 非 none → 跳过（重复提交本也被 addFileRef 按 absolute 去重
+  // 吸收）；松手在专注面板/抑制面内不补判（design-focus-mode §6.2 拖放零
+  // 效果）。已知边界：悬停会话面内 Esc 原生取消同样命中补判——会误提交
+  // （chip 可 × 删）；快甩松手是主路径、Esc 取消罕见，与 session-tab-drag-move
+  // 的 dragend 恒提交取舍同型
+  useEffect(() => {
+    if (!zoneRef) return
+    const onDragEnd = (e: DragEvent) => {
+      if (!draggingFileRef || e.dataTransfer?.dropEffect !== "none") return
+      // 源一致性校验（纵深加固）：登记源 ≠ dragend 源 = 源行已卸载的异常残留
+      // 负载——清除不消费（正常路径 dragend 恒在源节点上派发，不会误伤）
+      if (draggingSource !== (e.target as Element | null)) {
+        setDraggingFileRef(null)
+        return
+      }
+      const { clientX: x, clientY: y } = e
+      // 无坐标/全零坐标的 dragend（异端实现）不判位
+      if (!x && !y) return
+      const el = document.elementFromPoint(x, y)
+      if (!el || el.closest(".focus-composer") || el.closest(".focus-suppressing")) return
+      if (!zoneRef.current?.contains(el)) return
+      store.addFileRef(refKey, draggingFileRef)
+    }
+    window.addEventListener("dragend", onDragEnd, true)
+    return () => window.removeEventListener("dragend", onDragEnd, true)
+  }, [refKey, store, zoneRef])
 
   const refs = store.fileRefsFor(refKey)
   const tooLargeRefs = refs.filter((r) => r.tooLarge)

@@ -63,13 +63,17 @@ vi.mock("./confirm-dialog", () => ({ ConfirmDialog: () => null }))
 vi.mock("./code-view", () => ({ CodeView: () => null }))
 vi.mock("./pdf-frame-view", () => ({ PdfFrameView: () => null }))
 vi.mock("./open-with-dialog", () => ({ OpenWithDialog: () => null }))
+/** 拖放接线用例注入的 dragProps（vi.mock 提升需经模块级变量间接引用；
+ *  默认空对象 = 不接线，任务卡用例不派发 drag 事件无影响） */
+let refDragProps: Record<string, unknown> = {}
+let attachDragProps: Record<string, unknown> = {}
 vi.mock("./file-ref", () => ({
   FileRefChips: () => null,
   useFileRefInput: () => ({
     chips: null,
     picker: null,
     pickerButton: null,
-    dragProps: {},
+    dragProps: refDragProps,
     onKeyDown: () => false,
     onTextChange: () => {},
   }),
@@ -83,7 +87,7 @@ vi.mock("./attachments", () => ({
     picker: null,
     pickerButton: null,
     pasteProps: {},
-    fileDragProps: {},
+    fileDragProps: attachDragProps,
     notify: () => {},
   }),
   userImageParts: () => [],
@@ -180,6 +184,8 @@ function makeStore(taskIds: string[]) {
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", ResizeObserverStub)
   ResizeObserverStub.reset()
+  refDragProps = {}
+  attachDragProps = {}
 })
 
 afterEach(() => {
@@ -458,5 +464,60 @@ describe("后台 shell 输出窗（review 修订：phase 竞态 + Gone 空态）
     fireEvent.click(screen.getByText("后台任务"))
     fireEvent.click(screen.getByText("npm run dev"))
     expect(await screen.findByText("输出不再可用（服务器已重启或过期清理）")).toBeTruthy()
+  })
+})
+
+describe("拖放接收面 = 会话视图根（design-file-reference §3.3 修订 2026-12-08）", () => {
+  /** 视图根接线用例的 dragProps 间谍（beforeEach 已重置为空对象） */
+  function injectDragSpies() {
+    const refOver = vi.fn()
+    const refDrop = vi.fn()
+    const refLeave = vi.fn()
+    const attachOver = vi.fn()
+    const attachDrop = vi.fn()
+    refDragProps = { onDragOver: refOver, onDrop: refDrop, onDragLeave: refLeave }
+    attachDragProps = { onDragOver: attachOver, onDrop: attachDrop }
+    return { refOver, refDrop, refLeave, attachOver, attachDrop }
+  }
+
+  it("消息流区域 dragover/drop 即接线（不再要求拖到输入框附近），composer 内松手冒泡同接点", () => {
+    const spies = injectDragSpies()
+    storeStub = makeStore([])
+    render(<Workspace />)
+    const dt = { types: ["application/x-openbuilder-fileref"], getData: () => "" }
+    // 悬停/松手在消息流（composer 外）→ 冒泡到 .chat-view 根接线
+    const list = document.querySelector(".message-list")!
+    fireEvent.dragOver(list, { dataTransfer: dt })
+    expect(spies.refOver).toHaveBeenCalledTimes(1)
+    fireEvent.drop(list, { dataTransfer: dt })
+    expect(spies.refDrop).toHaveBeenCalledTimes(1)
+    // 两路 hook 均接线（MIME 过滤在 hook 内部——附件路对同事件同样收到）
+    expect(spies.attachOver).toHaveBeenCalledTimes(1)
+    expect(spies.attachDrop).toHaveBeenCalledTimes(1)
+    // composer 内松手：composer 不再自挂（防嵌套双路双入库），仍经根收到
+    const composer = document.querySelector(".composer")!
+    fireEvent.drop(composer, { dataTransfer: dt })
+    expect(spies.refDrop).toHaveBeenCalledTimes(2)
+    expect(spies.attachDrop).toHaveBeenCalledTimes(2)
+    // dragleave 同接点
+    fireEvent.dragLeave(list, { dataTransfer: dt })
+    expect(spies.refLeave).toHaveBeenCalledTimes(1)
+  })
+
+  it("专注期视图根不接收（design-focus-mode §6.2）：dragover/drop 早退零效果", () => {
+    const spies = injectDragSpies()
+    storeStub = makeStore([])
+    // 专注态记忆置位 → ChatView focusPhase 初值 "on"（design-focus-mode §3.2b）
+    ;(storeStub.focusModeFor as ReturnType<typeof vi.fn>).mockReturnValue(true)
+    render(<Workspace />)
+    const dt = { types: ["application/x-openbuilder-fileref"], getData: () => "" }
+    const root = document.querySelector(".chat-view")!
+    // 返回 true = 未被 preventDefault——早退零效果（不接收，交默认行为）
+    expect(fireEvent.dragOver(root, { dataTransfer: dt })).toBe(true)
+    expect(fireEvent.drop(root, { dataTransfer: dt })).toBe(true)
+    expect(spies.refOver).not.toHaveBeenCalled()
+    expect(spies.refDrop).not.toHaveBeenCalled()
+    expect(spies.attachOver).not.toHaveBeenCalled()
+    expect(spies.attachDrop).not.toHaveBeenCalled()
   })
 })
