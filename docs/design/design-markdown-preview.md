@@ -34,6 +34,7 @@
 ### 2.3 渲染范围与链接行为
 
 - streamdown 解析集：标题/表格/列表/任务列表/代码块/链接等（同消息流，无额外配置）。
+- 表格：本地覆写 `display:table`/`width:100%` 回归正常表格布局，横向滚动由带边框的 `.md-table-wrap` 承担。vendor github-markdown-css 给块级元素统一 `margin-bottom:1rem`（GitHub 布局中表格与下块的间距，原版表格是 `.markdown-body` 直接子元素）；被 wrap 边框包住后无法折叠出去，成为表格底部 16px 空带（2026-12-16 修：表格覆写补 `margin:0`，同 `.md-pre` 先例）。
 - 链接 → 系统浏览器（`Markdown` 组件既有 `target="_blank"` + main 进程 `shell.openExternal`）。
 - ~~相对路径图片不支持~~ → 已做（2026-09-07，§2.8）：以 md 文件所在目录为基准解析，经 server `/file/content` 拉取渲染。
 
