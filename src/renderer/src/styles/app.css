@@ -1502,13 +1502,17 @@
 }
 
 /* vendor 让 table 自身 display:block + 自管滚动；本项目用 md-table-wrap 包裹，
- * 撤回 vendor 的 block/overflow，回归正常表格布局由外层 wrap 滚动 */
+ * 撤回 vendor 的 block/overflow，回归正常表格布局由外层 wrap 滚动。
+ * margin 一并清零：vendor 块级元素统一 margin-bottom:1rem，在 GitHub 是表格与
+ * 下个块的间距；此处被带边框的 wrap 包住无法折叠出去，成为表格底部 16px 空带
+ * （同 .md-pre 的 margin:0 处理） */
 :root[data-theme] .markdown-body.md table {
   display: table;
   border-collapse: collapse;
   width: 100%;
   overflow: visible;
   font-size: var(--text-sm);
+  margin: 0;
 }
 
 :root[data-theme] .markdown-body.md th,
