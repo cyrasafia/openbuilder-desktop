@@ -5,7 +5,7 @@
  *   裁定（running → error → failed → waiting → unread → idle），为 0 的态省略；
  * - 未读纳入 chip：idle 计数扣未读，chip 数字之和 = 会话总数。
  */
-import { cleanup, render } from "@testing-library/react"
+import { cleanup, fireEvent, render } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ProjectPicker, SessionIndicator } from "./sidebar"
 import type { Project, Session } from "@shared/api-types"
@@ -177,5 +177,59 @@ describe("ProjectPicker「最近使用」时间（2026-10-14 改 time.active）"
     const { container } = render(<ProjectPicker onClose={() => {}} />)
     const names = [...container.querySelectorAll(".project-row .project-name")].map((n) => n.textContent)
     expect(names).toEqual(["current"])
+  })
+})
+
+describe("ProjectAvatar 图片态藏字母（透明底 PNG 重叠修复）", () => {
+  const projWith = (icon?: Project["icon"]): Project => ({
+    id: "p1",
+    worktree: "/home/cyrasafia/p1",
+    name: "发布管理平台",
+    icon,
+    time: { created: 0, updated: 0, active: 0 },
+  })
+
+  it("有图（data: URL）：has-img + img 并存，字母包进 .project-avatar-letter（has-img visibility:hidden 的选择器目标）", () => {
+    storeStub = {
+      uniqueProjects: [projWith({ url: "data:image/png;base64,iVBORw0KGgo=" })],
+      openedEntries: [],
+      syncWorktrees: vi.fn(async () => {}),
+      openEntry: vi.fn(),
+    }
+    const { container } = render(<ProjectPicker onClose={() => {}} />)
+    const avatar = container.querySelector(".project-avatar")!
+    expect(avatar.className).toBe("project-avatar has-img")
+    expect(avatar.querySelector("img.project-avatar-img")).not.toBeNull()
+    // jsdom 不载 app.css，visibility 只能锁结构：字母必须在专用 span 内，CSS 才能藏它
+    expect(avatar.querySelector(".project-avatar-letter")?.textContent).toBe("发")
+  })
+
+  it("无图回退字母瓷片：无 has-img 无 img，字母可见", () => {
+    storeStub = {
+      uniqueProjects: [projWith()],
+      openedEntries: [],
+      syncWorktrees: vi.fn(async () => {}),
+      openEntry: vi.fn(),
+    }
+    const { container } = render(<ProjectPicker onClose={() => {}} />)
+    const avatar = container.querySelector(".project-avatar")!
+    expect(avatar.className).toBe("project-avatar")
+    expect(avatar.querySelector("img")).toBeNull()
+    expect(avatar.querySelector(".project-avatar-letter")?.textContent).toBe("发")
+  })
+
+  it("图片加载失败回退：onError 撤 has-img，字母瓷片恢复（visibility 失配自动可见）", () => {
+    storeStub = {
+      uniqueProjects: [projWith({ url: "data:image/png;base64,iVBORw0KGgo=" })],
+      openedEntries: [],
+      syncWorktrees: vi.fn(async () => {}),
+      openEntry: vi.fn(),
+    }
+    const { container } = render(<ProjectPicker onClose={() => {}} />)
+    const avatar = container.querySelector(".project-avatar")!
+    expect(avatar.className).toBe("project-avatar has-img")
+    fireEvent.error(avatar.querySelector("img.project-avatar-img")!)
+    expect(avatar.className).toBe("project-avatar")
+    expect(avatar.querySelector(".project-avatar-letter")?.textContent).toBe("发")
   })
 })

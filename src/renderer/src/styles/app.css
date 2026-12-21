@@ -332,10 +332,15 @@
 }
 
 /* 图片态裸图：不展示色框/淡染底（openbuilder ProjectAvatar 同款——
-   foregroundDecoration 仅无图字母瓷片应用）；失败回退时 JS 撤 has-img 恢复 */
+   foregroundDecoration 仅无图字母瓷片应用）；字母藏而不删（visibility），
+   图片态透明底 PNG 不透出底下字母；失败回退时 JS 撤 has-img 恢复 */
 .project-avatar.has-img {
   border-color: transparent;
   background: transparent;
+}
+
+.project-avatar.has-img .project-avatar-letter {
+  visibility: hidden;
 }
 
 .project-main {
