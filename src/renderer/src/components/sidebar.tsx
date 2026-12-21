@@ -80,7 +80,8 @@ function ProjectAvatar({ name, icon }: { name: string; icon?: Project["icon"] })
           }}
         />
       )}
-      {(Array.from(name.trim())[0] ?? "?").toUpperCase()}
+      {/* 有图时藏字母（openbuilder `img ?? Text` 同语义）：透明底 PNG 不透出底下字母 */}
+      <span className="project-avatar-letter">{(Array.from(name.trim())[0] ?? "?").toUpperCase()}</span>
     </span>
   )
 }
