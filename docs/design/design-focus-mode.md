@@ -258,8 +258,9 @@ EditorState.tabSize 2 / 编辑区 contenteditable = CM 默认
   tooLarge/sending——两态本就同一表达式）；busy 时 abort 钮同原位可见
 - 发送包装 = `await send()` 后**无条件退回普通模式**：
   - 成功：结果反馈（消息流/乐观气泡）在普通视图，留在专注模式看不见
-  - 失败：错误呈现归既有错误面（design-error-message，消息流/左栏状态行），
-    草稿已由 send() 回填——专注模式不复制第二套错误 UI
+  - 失败：错误呈现归既有错误面（design-error-message，消息流/输入框草稿回填；
+    2026-12-22 修订：发送失败只落 store 日志，不再进左栏状态行，见
+    design-layout §6）——专注模式不复制第二套错误 UI
 - 引导页同构：成功路径 `openChatTab` 使引导页整个卸载（浮层随之消失），
   无需显式退出
 - 斜杠命令草稿（`/` 开头）带入专注模式：无命令菜单（§10），按字面编辑；

@@ -112,7 +112,9 @@ export function Sidebar() {
 
 /**
  * 服务器连接状态（左栏底部，与设置同行）：SSE/对账状态点 + 文案，点击打开设置；
- * connectionError 以 TriangleAlert 内联 + 悬浮提示可见。服务器版本不再展示。
+ * connectionError 以 TriangleAlert 内联 + 悬浮提示可见——**只反映连接期失败**
+ * （探活/managed 启动，2026-12-22 修订见 design-layout §6）；操作失败走
+ * console.warn 日志，不进此指示。服务器版本不再展示。
  */
 function ServerStatus() {
   const store = useStore()

@@ -200,7 +200,7 @@ chat 视图切换 agent/model/variant
   → POST /api/session/:id/agent|model（204）
   → 乐观写 sessionsByProject 中该 session 的 agent/model 字段（AM-FIX-2：UI 从 store 重读）
   → model/variant 成功后隐式写全局默认值（D-AM-4 修订：上一次手动选择 = 默认）
-  → 失败：不改本地 + connectionError（状态栏可见）；进行中重入守卫（switching 状态禁用控件）
+  → 失败：不改本地 + `console.warn` 日志（2026-12-22 修订：操作错误不进 connectionError，见 design-layout §6）；进行中重入守卫（switching 状态禁用控件）
 
 引导页切换 / 设置对话框
   → 只写 store 默认值 + storeSet 持久化（无网络）
@@ -236,7 +236,7 @@ defaults: Record<profileKey, { agent?: string; model?: ModelRef }>  // 持久化
 | 场景 | 行为 |
 |---|---|
 | 目录加载失败 | 工具条仍显示当前值（来自 session 记录/默认值），控件禁用 + tooltip「加载失败，点击重试」；点击重试 |
-| 切换 POST 失败（4xx/5xx/网络） | 本地不变（乐观写在 204 之后，失败路径从未写过）+ `connectionError`（状态栏可见），控件恢复可用；无需回滚 |
+| 切换 POST 失败（4xx/5xx/网络） | 本地不变（乐观写在 204 之后，失败路径从未写过）+ `console.warn` 日志（2026-12-22 修订，原 `connectionError` 状态栏呈现废弃，见 design-layout §6），控件恢复可用；无需回滚 |
 | 切换中（in-flight） | 三控件全部禁用（防连点双发）；分段开关/勾选保持**旧值**——POST 极快，不做预迁移高亮（移动端 AM-CAP-3 原始结论：预迁移的闪烁回弹需回滚动画 machinery 收拾，桌面不值得） |
 | 乐观值与后续快照不一致 | 以快照/SSE 为准（乐观只是填补 204 与下次快照间的窗口；读路径实测立即一致，窗口极小） |
 
@@ -285,7 +285,7 @@ defaults: Record<profileKey, { agent?: string; model?: ModelRef }>  // 持久化
 | 跨 provider 重名模型 | `(providerID, id)` 匹配，勾选与切换不误选 provider |
 | beta 状态模型 | 可见可选（黑名单只挡 deprecated/disabled） |
 | 断网时打开 picker | 显示缓存（如有）+ 后台重拉失败保留；无缓存则控件禁用 + 重试 |
-| 切换 POST 失败 | 本地不变、connectionError 可见、控件恢复可用 |
+| 切换 POST 失败 | 本地不变、`console.warn` 日志（2026-12-22 修订，原 connectionError 可见废弃）、控件恢复可用 |
 | TUI/CLI 侧切模型 | `session.next.*` 事件到达 → 本地记录增量补丁 → 工具条即时跟随 |
 
 ---

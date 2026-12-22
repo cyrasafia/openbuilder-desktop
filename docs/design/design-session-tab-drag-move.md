@@ -100,7 +100,8 @@ Promise onConfirm loading 态承载停止耗时）：
 - **确认** → `store.moveSessionConfirmed(sessionID, directory)`：
   1. 重估（弹窗期间状态可能已变）：已空闲则跳过停止直接移动；
   2. 先停止：`client.interrupt`——v2 awaitSettlement，回执即 run 已结算；
-     失败（断连等）放弃移动并经 `connectionError` 呈现（保守口径同
+     失败（断连等）放弃移动并落 `console.warn` 日志（2026-12-22 修订：操作错误
+     不进 connectionError，见 design-layout §6；保守口径同
      moveSession 的运行中拒绝，不盲 POST）；
   3. 后移动：回执后 SSE `execution.interrupted` 的 idle 投影可能晚到，
      主动置 idle 放行 `moveSession` 的 active 守卫（事件随后同值幂等）；
@@ -146,7 +147,7 @@ HTML 拖放处理模型按节拍循环（350ms±200ms）派发 dragover——快
 | 非 chat Tab 拖到左栏的语义 | 无会话语义（file/diff 属作用域、terminal 属 pty、browser 属 URL，无"移动到目录"概念） |
 | 移动目标的行间空隙 preventDefault（扩大 move 光标区） | 提交挂 dragend 恒达，光标形状非承诺信号（同 Tab 重排序条外松手语义） |
 | Esc 取消拖拽 | 原生拖拽无键盘事件（同既有两次拖拽取舍） |
-| 移动成功/失败 toast | 失败经 connectionError 状态行（同右键移动）；成功由 Tab 归属变化自呈现 |
+| 移动成功/失败 toast | 失败落 console.warn 日志（2026-12-22 修订，原 connectionError 状态行废弃；同右键移动）；成功由 Tab 归属变化自呈现 |
 
 ## 4. 涉及文件
 

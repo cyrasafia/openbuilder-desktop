@@ -1428,8 +1428,8 @@ function GuidePage() {
         }
       } else {
         // prompt（含未注册 /xxx 字面降级）：异步端点即时返回，等响应按结果
-        // 落地；失败草稿保留在输入框，connectionError 经左栏状态行可见，
-        // 重试复用同一会话（pendingSession 不清）
+        // 落地；失败草稿保留在输入框（错误只落 store 日志，不进左栏状态行——
+        // 2026-12-22 修订），重试复用同一会话（pendingSession 不清）
         const r = await res
         if (r.ok) settle(session)
       }

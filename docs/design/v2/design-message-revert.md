@@ -73,8 +73,8 @@ summary?: { additions: number; deletions: number; files: number }
 - `revertToMessage(sessionID, messageID): Promise<{ok, error?}>`
   - busy/retry（`isSessionActive`）：**先 `abortSession` 再 revert**（官方 halt→stage 语义）。UI 侧在 busy 时先 confirm（停止会话不可逆，区别于暂存本身可撤销）；
   - 成功：`mergeSessionUpdate(响应 Session)`（乐观落地，不等 SSE）+ 回填草稿（见下）；
-  - **响应无 `revert` 字段 = server 未暂存**（消息已不存在，如他端先行删除/提交；源码 `revert.ts` `if (!rev) return session`）：不回填、返回 `{ok:false}` + `connectionError`「回滚未生效」明示——不得静默 ok；
-  - 失败：`connectionError` 记录（左栏状态行可见）+ 返回 `{ok:false}`。409 专映射「会话进行中」文案。
+  - **响应无 `revert` 字段 = server 未暂存**（消息已不存在，如他端先行删除/提交；源码 `revert.ts` `if (!rev) return session`）：不回填、返回 `{ok:false}`（error 经返回值交付）明示——不得静默 ok；
+  - 失败：`console.warn` 日志 + 返回 `{ok:false}`（2026-12-22 修订：操作错误不进 connectionError，见 design-layout §6）。409 专映射「会话进行中」文案。
 - `unrevertSession(sessionID): Promise<{ok, error?}>`：同上合并路径。
 - **草稿回填**（官方 `prompt.set(draft(messageID))` 语义）：成功后取回滚点 user 消息的 text parts 拼文本存 `revertDrafts: Map<sessionID,string>` 并 `revertDraftVersion++`；ChatView effect 消费（`takeRevertDraft`）置入输入框。**斜杠命令回显一律不回填**（2026-09-01 修订，原「无 text 不回填」语义升级）：subtask part 消息自包含可判（含跨端发送）；text 展开型回显（skill/init 等，服务端展开模板为 text part）与普通消息无结构差异，由 `sendCommand` 置 `commandEchoPending`、SSE 首条真实 user 消息到达转记 `commandEchoMessages`（与乐观清除同一触发点、同一不精确界）。依据：展开文本非用户原文、参数已被模板展开消费不可还原（server 只持久化展开结果），回填是噪音。无 text 且无 subtask（纯附件）同样不回填。
 - **撤销清输入框**（官方 `restore→promptSession.reset()` 语义）：仅当种子**已被消费**（`revertDraftConsumed` 集——输入框正承载本地回填文本）时置**空种子**（`""`），ChatView 消费即清空草稿。**跨客户端暂存**（本端从未回填）或无文本回滚不置种子——不得误清用户自输内容。空种子本身不记消费（防二次撤销误判）。
@@ -91,7 +91,7 @@ summary?: { additions: number; deletions: number; files: number }
 
 ### 3.5 i18n（zh/en 对称）
 
-`revertToHere` 回滚到此消息 / Revert to here；`unrevert` 撤销回滚 / Undo revert；`revertBarHint` 已回滚：回滚点起 {count} 条消息将在发送后删除 / Reverted: {count} messages from this point will be removed on next send；`confirmRevertBusy` 会话进行中，回滚将先停止会话。继续？/ Session is running — reverting stops it first. Continue?。409（仍 busy）文案走 store `connectionError` 映射（左栏状态行），不入 catalog。
+`revertToHere` 回滚到此消息 / Revert to here；`unrevert` 撤销回滚 / Undo revert；`revertBarHint` 已回滚：回滚点起 {count} 条消息将在发送后删除 / Reverted: {count} messages from this point will be removed on next send；`confirmRevertBusy` 会话进行中，回滚将先停止会话。继续？/ Session is running — reverting stops it first. Continue?。409（仍 busy）文案走 store 返回值 `error` 映射（2026-12-22 修订：原 store `connectionError` 左栏状态行通道废弃，见 design-layout §6），不入 catalog。
 
 ## 4. 明确不做
 
