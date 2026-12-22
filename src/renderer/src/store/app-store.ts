@@ -5098,6 +5098,12 @@ export class AppStore {
         this.connectionError = e instanceof Error ? e.message : String(e)
       }
       this.moveSourceActive.delete(sessionID)
+      // POST 失败保留激活（被移动 Tab 仍在源目录）——把激活写回源作用域的
+      // scopeActiveKeys 与记忆，避免「屏幕显示的 Tab」与作用域记忆/恢复失配
+      // （分支审查 2026-12-22 #2：旧行为失败不改激活无此面）
+      this.recordScopeActive(session.directory, `chat:${sessionID}`)
+      this.syncScopeMemory(session.directory)
+      this.emit()
       return false
     } finally {
       // 旧连接的迟到回执不得清除新连接同一会话的移动在途守卫。

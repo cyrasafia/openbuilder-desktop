@@ -175,11 +175,12 @@ resolve 到既有项目行，无新建档副作用。「服务端伪项目建档
 
 | 文件 | 变更 |
 |---|---|
-| `src/renderer/src/store/app-store.ts` | `moveSession` validTarget 放宽（遍历 openedProjects）；（`relocateSession` 零改动） |
-| `src/renderer/src/components/workspace.tsx` | `menuMoveTargets` 改按项目分组（`Array<{project, targets}>`）；`TabContextMenu` 渲染组标题 + 组内目标 |
+| `src/renderer/src/store/app-store.ts` | `moveSession` validTarget 放宽（遍历 openedProjects）+ POST 前激活与 `moveSourceActive` 回填锚点（真机修订 #2）；`relocateSession` 落位重插 + 源作用域回填消费（真机修订 #2/#3） |
+| `src/shared/scope-tab-memory.ts` | `deriveMemory` 增可选 `scopeActiveKey`（运行时作用域激活优先于持久化 prev，真机修订 #2） |
+| `src/renderer/src/components/workspace.tsx` | `menuMoveGroups` 按项目分组 + 渲染前提（源项目已打开）；`TabContextMenu` 两级子菜单（父项 + 二级滚动列表） |
 | `src/renderer/src/components/sidebar.tsx` | 行 dragover 与 `moveGestureOf` 删同项目条件 |
-| `src/renderer/src/styles/app.css` | `.context-menu-sublabel` 次级组标题（弱化、缩进） |
-| 测试 | store：跨项目目标接受、未打开项目/任意路径拒绝；UI：分组渲染（当前组最前/空组跳过/当前目录排除）、跨项目行 dragover 高亮与手势标记 |
+| `src/renderer/src/styles/app.css` | `.context-menu-sublabel` 组标题（弱化，与菜单项同缩进）、`.context-menu-parent`/`.context-menu-caret`/`.context-menu-submenu`（滚动容器，组内目标缩进一级） |
+| 测试 | store：跨项目目标接受、目标集外与未打开项目行拒绝、源项目未打开早退、混序落位末位、源作用域回填与记忆一致；UI：两级菜单（展开/滚动容器/hover 收起/再点击不卡隐藏态/键盘遍历/僵尸 Tab 隐藏段）、跨项目行 dragover 高亮与手势标记 |
 
 ## 6. 验收
 

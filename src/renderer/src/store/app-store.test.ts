@@ -7608,6 +7608,23 @@ describe("会话移动（design-session-tab-context-menu）", () => {
     expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s0"], active: "s0" })
   })
 
+  it("POST 失败保留激活：激活写回源作用域 scopeActiveKeys 与记忆（分支审查 #2）", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    store.tabs = [{ kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT }]
+    const move = vi.fn(async () => {
+      throw new Error("boom")
+    })
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s1", WT1)).resolves.toBe(false)
+    // 失败保留激活（§3.6）——被移动 Tab 仍在源目录，激活态与作用域记忆一致
+    expect(store.activeTabKey).toBe("chat:s1")
+    const priv = store as unknown as { scopeActiveKeys: Map<string, string | null> }
+    expect(priv.scopeActiveKeys.get(ROOT)).toBe("chat:s1")
+    expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s1"], active: "s1" })
+  })
+
   it("旧连接 move 回执不清除新连接的同会话在途守卫", async () => {
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     store.sessionsByProject.set("proj1", sessionsOf(s1))
