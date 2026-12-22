@@ -3310,9 +3310,10 @@
   color: var(--on-surface-variant);
   font-size: var(--text-xs);
 }
-/* 移动目标的项目分组标题（design-session-move-cross-project §3.3）：弱化 + 缩进 */
+/* 移动目标的项目分组标题（design-session-move-cross-project §3.3）：弱化，
+   与菜单项同缩进（组标题层级高于组内目标） */
 .context-menu-sublabel {
-  padding: 4px 10px 1px 18px;
+  padding: 4px 10px 1px;
   color: var(--on-surface-variant);
   font-size: var(--text-xs);
   opacity: 0.8;
@@ -3334,6 +3335,10 @@
   max-height: min(60vh, 340px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+/* 二级内的目标项缩进一级（组标题的子项） */
+.context-menu-submenu .context-menu-target {
+  padding-left: 22px;
 }
 .context-menu-target {
   overflow: hidden;

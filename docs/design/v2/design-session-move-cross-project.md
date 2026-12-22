@@ -74,9 +74,10 @@ resolve 到既有项目行，无新建档副作用。「服务端伪项目建档
 
 - 结构：一级父项「移动到」（`aria-expanded`/`aria-haspopup` + caret 图标）；
   二级子菜单 = 分组目标列表——每项目一个组标题（项目名，`.context-menu-sublabel`
-  弱化样式），组内首项 = 主工作区（文案沿用 `mainWorkspace`），后列 worktree 名；
-  二级 `max-height: min(60vh, 340px)` + `overflow-y: auto` +
-  `overscroll-behavior: contain`。
+  弱化样式，与一级菜单项同缩进），组内首项 = 主工作区（文案沿用
+  `mainWorkspace`），后列 worktree 名（目标项缩进一级——真机修订：原组标题
+  反向缩进比目标更深，父子层级颠倒）；二级 `max-height: min(60vh, 340px)` +
+  `overflow-y: auto` + `overscroll-behavior: contain`。
 - 展开：hover 父项即展开（桌面惯例），点击同路径；悬停其他一级项收起；Esc/
   外部点击/失焦关闭整菜单。子菜单 DOM 嵌套在菜单容器内——既有关闭监听的
   `outside(target)` 判定天然覆盖，二级滚动不误触「滚动关闭」。
