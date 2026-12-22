@@ -800,8 +800,39 @@ function TabContextMenu({
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  // 「移动到」二级子菜单（2026-12-22 真机修订，design-session-move-cross-project
+  // §3.3）：一级父项 hover/点击展开，二级 = 分组目标列表 + 超长滚动
+  const [moveOpen, setMoveOpen] = useState(false)
+  const moveAnchorRef = useRef<HTMLDivElement>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  /** hover/点击展开：仅首次展开重置定位（重开首帧隐藏测量，防旧坐标闪现）。
+   *  已展开时不得重置——moveOpen 未变则定位 effect 不重跑，重置会让子菜单
+   *  卡在 visibility:hidden（review 2026-12-22 #1） */
+  const openMove = () => {
+    if (!moveOpen) setSubPos(null)
+    setMoveOpen(true)
+  }
+
+  // 二级子菜单定位：首帧隐藏测量钳制（同主菜单模式）——默认右侧对齐父项，
+  // 右缘溢出向左翻，垂直钳制视口内
+  useLayoutEffect(() => {
+    if (!moveOpen) return
+    const anchor = moveAnchorRef.current
+    const sub = submenuRef.current
+    if (!anchor || !sub) return
+    const a = anchor.getBoundingClientRect()
+    const w = sub.offsetWidth
+    const h = sub.offsetHeight
+    const margin = 4
+    let left = a.right - 2
+    if (left + w > window.innerWidth - margin) left = Math.max(margin, a.left - w + 2)
+    const top = Math.min(Math.max(margin, a.top - 4), Math.max(margin, window.innerHeight - h - margin))
+    setSubPos({ left, top })
+  }, [moveOpen])
 
   // 首帧隐藏渲染供测量，再钳制到视口内定位（同 Popover 无闪烁模式）
   useLayoutEffect(() => {
@@ -876,37 +907,66 @@ function TabContextMenu({
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={onKeyDown}
     >
-      <button className="context-menu-item" onClick={() => run(onRename)}>
+      <button
+        className="context-menu-item"
+        onMouseEnter={() => setMoveOpen(false)}
+        onClick={() => run(onRename)}
+      >
         {t.renameTab}
       </button>
-      <button className="context-menu-item" onClick={() => run(onFork)}>
+      <button
+        className="context-menu-item"
+        onMouseEnter={() => setMoveOpen(false)}
+        onClick={() => run(onFork)}
+      >
         {t.forkSession}
       </button>
       {moveGroups.length > 0 && (
         <>
           <div className="context-menu-separator" />
-          <div className="context-menu-label">{t.moveSession}</div>
-          {moveGroups.map((group) => (
-            <div key={group.key}>
-              <div className="context-menu-sublabel">{group.project}</div>
-              {group.targets.map((target) => {
-                const sessionID = tab.key.slice(5)
-                const busy = store.isSessionActive(sessionID)
-                const moving = store.isSessionMoving(sessionID)
-                return (
-                  <button
-                    key={target.directory}
-                    className="context-menu-item context-menu-target"
-                    disabled={busy || moving}
-                    title={busy ? t.moveSessionBusy : target.directory}
-                    onClick={() => run(() => onMove(target.directory))}
-                  >
-                    {target.name}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+          <div className="context-menu-entry" ref={moveAnchorRef} onMouseEnter={openMove}>
+            <button
+              className="context-menu-item context-menu-parent"
+              aria-expanded={moveOpen}
+              aria-haspopup="true"
+              onClick={openMove}
+            >
+              {t.moveSession}
+              <ChevronRight className="context-menu-caret" size={14} aria-hidden />
+            </button>
+            {moveOpen && (
+              <div
+                ref={submenuRef}
+                className="popover context-menu context-menu-submenu"
+                style={
+                  subPos ? { left: subPos.left, top: subPos.top } : { left: 0, top: 0, visibility: "hidden" }
+                }
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                {moveGroups.map((group) => (
+                  <div key={group.key}>
+                    <div className="context-menu-sublabel">{group.project}</div>
+                    {group.targets.map((target) => {
+                      const sessionID = tab.key.slice(5)
+                      const busy = store.isSessionActive(sessionID)
+                      const moving = store.isSessionMoving(sessionID)
+                      return (
+                        <button
+                          key={target.directory}
+                          className="context-menu-item context-menu-target"
+                          disabled={busy || moving}
+                          title={busy ? t.moveSessionBusy : target.directory}
+                          onClick={() => run(() => onMove(target.directory))}
+                        >
+                          {target.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>,

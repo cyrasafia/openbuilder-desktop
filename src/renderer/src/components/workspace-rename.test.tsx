@@ -301,13 +301,15 @@ describe("Tab 行内重命名（失焦不提交的语义收敛）", () => {
   })
 })
 
-describe("chat Tab 移动菜单（2026-12-22 跨项目分组，design-session-move-cross-project §3.3）", () => {
+describe("chat Tab 移动菜单（2026-12-22 两级子菜单 + 跨项目分组，design-session-move-cross-project §3.3）", () => {
   it("按项目分组：当前项目组最前、当前目录项排除，点击同项目目标移动", async () => {
     storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    // 两级菜单：先展开二级（点击父项）
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
-    await screen.findByText("移动到")
+    await screen.findByText("repo")
     // 当前目录项（DIR_A 主工作区）排除：p1 组 = [b]；p2 组 = [主工作区(DIR_B)]
     // 组序：当前项目组（repo）最前，其余按 openedEntries 左栏行序（other）
     const repo = screen.getByText("repo")
@@ -319,10 +321,67 @@ describe("chat Tab 移动菜单（2026-12-22 跨项目分组，design-session-mo
     expect(store.moveSession).toHaveBeenCalledWith("s1", DIR_B)
   })
 
+  it("二级为滚动容器：.context-menu-submenu 挂载且父项带展开态", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
+
+    const sub = document.querySelector(".context-menu-submenu") as HTMLElement
+    expect(sub).not.toBeNull()
+    expect(sub.classList.contains("popover")).toBe(true)
+    expect((screen.getByRole("button", { name: "移动到" }) as HTMLButtonElement).ariaExpanded).toBe("true")
+    // 选目标后整菜单关闭，子菜单随之卸载
+    fireEvent.click(screen.getByRole("button", { name: "b" }))
+    expect(document.querySelector(".context-menu-submenu")).toBeNull()
+  })
+
+  it("hover 父项展开二级，悬停其他一级项收起", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    await screen.findByText("重命名")
+
+    fireEvent.mouseEnter(screen.getByText("移动到").closest(".context-menu-entry") as HTMLElement)
+    expect(document.querySelector(".context-menu-submenu")).not.toBeNull()
+    fireEvent.mouseEnter(screen.getByText("重命名"))
+    expect(document.querySelector(".context-menu-submenu")).toBeNull()
+  })
+
+  it("子菜单展开后再次点击父项仍可见（不卡隐藏态，review #1）", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    const parent = await screen.findByRole("button", { name: "移动到" })
+    fireEvent.mouseEnter(parent.closest(".context-menu-entry") as HTMLElement)
+    expect(document.querySelector(".context-menu-submenu")).not.toBeNull()
+
+    // hover 已展开再点击：不重置定位（moveOpen 未变，effect 不重跑）——
+    // 子菜单保持可见（曾复现为 visibility:hidden 卡死态）
+    fireEvent.click(parent)
+    const sub = document.querySelector(".context-menu-submenu") as HTMLElement
+    expect(sub).not.toBeNull()
+    expect(sub.style.visibility).not.toBe("hidden")
+  })
+
+  it("↑/↓ 全容器遍历：父项 ArrowDown 进入二级目标项", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    const parent = await screen.findByRole("button", { name: "移动到" })
+    fireEvent.click(parent)
+
+    // DOM 序：重命名 / Fork / 移动到（父项）/ 二级目标（b、主工作区）
+    parent.focus()
+    fireEvent.keyDown(parent, { key: "ArrowDown" })
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "b" }))
+  })
+
   it("跨项目目标：他项目组列其主工作区，点击后移动", async () => {
     storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
     // 主工作区按钮 = p2 canonical DIR_B（p1 的 DIR_A 主工作区被当前目录排除）
     fireEvent.click(await screen.findByRole("button", { name: "主工作区" }))
@@ -337,6 +396,7 @@ describe("chat Tab 移动菜单（2026-12-22 跨项目分组，design-session-mo
     storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_B)], DIR_B)
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
     await screen.findByText("移动到")
     expect(screen.queryByText("repo")).not.toBeNull()
@@ -362,6 +422,7 @@ describe("chat Tab 移动菜单（2026-12-22 跨项目分组，design-session-mo
     store.isSessionActive.mockReturnValue(true)
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
     const target = await screen.findByRole("button", { name: "b" })
     expect((target as HTMLButtonElement).disabled).toBe(true)

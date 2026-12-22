@@ -88,17 +88,24 @@ export function deriveMemory(
   tabs: MemoryTabSource[],
   activeTabKey: string | null,
   prevActive: string | null,
+  /** 运行时作用域激活（scopeActiveKeys 值，chat key）——relocate 回填等挂点
+   *  在 global activeTabKey 已不属本目录时（被移动 Tab）提供运行时真值，
+   *  优先于持久化 prevActive（design-session-move-cross-project §3.6 修订 #2） */
+  scopeActiveKey?: string | null,
 ): ScopeTabMemory {
   const chatIds = tabs
     .filter((t) => t.kind === "chat" && t.directory === directory)
     .map((t) => t.key.slice("chat:".length))
   const activeId = activeTabKey?.startsWith("chat:") ? activeTabKey.slice("chat:".length) : null
+  const scopeId = scopeActiveKey?.startsWith("chat:") ? scopeActiveKey.slice("chat:".length) : null
   const active =
     activeId != null && chatIds.includes(activeId)
       ? activeId
-      : prevActive != null && chatIds.includes(prevActive)
-        ? prevActive
-        : null
+      : scopeId != null && chatIds.includes(scopeId)
+        ? scopeId
+        : prevActive != null && chatIds.includes(prevActive)
+          ? prevActive
+          : null
   return { projectId, tabs: chatIds, active }
 }
 

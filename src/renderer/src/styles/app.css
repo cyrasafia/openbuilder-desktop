@@ -3317,6 +3317,24 @@
   font-size: var(--text-xs);
   opacity: 0.8;
 }
+/* 「移动到」两级菜单（design-session-move-cross-project §3.3）：一级父项带
+   右向箭头；二级子菜单 fixed 定位（JS 首帧测量钳制），分组目标列表超长滚动 */
+.context-menu-parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.context-menu-caret {
+  flex-shrink: 0;
+  color: var(--on-surface-variant);
+}
+.context-menu-submenu {
+  position: fixed;
+  max-height: min(60vh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .context-menu-target {
   overflow: hidden;
   text-overflow: ellipsis;

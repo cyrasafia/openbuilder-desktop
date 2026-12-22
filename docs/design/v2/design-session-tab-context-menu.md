@@ -136,7 +136,9 @@
 - 同步更新 `sessionsByProject`、chat Tab 的 directory/projectId、源与目标 Tab 记忆、
   Tab 持久层、`statusSources` 和 pending 权限/表单目录。
 - **激活 Tab 移动 = 当前作用域跟随目标**，源作用域记录相邻 Tab 作为回退；
-  **后台 Tab 移动 = 不切作用域、不抢激活**。移出本端已打开项目时按目录卸载处理，
+  **后台 Tab 移动 = 不切作用域、不抢激活**（2026-12-22 真机修订改写：移动总是
+  跟随——POST 前激活被移动 Tab，作用域切换到目标，详见
+  design-session-move-cross-project §3.6）。移出本端已打开项目时按目录卸载处理，
   重新打开目标项目后由快照恢复。
 - 目标尚未进入 worktree 库存时，`session.moved` 先登记 provisional 目录并保留
   Tab/消息/草稿。项目快照重建后重放该目录；库存实际确认前，旧库存或库存失败的对账
