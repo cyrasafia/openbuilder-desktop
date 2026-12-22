@@ -67,7 +67,7 @@ export interface Attachment {
 
 ## 4. 展示
 
-- **composer 附件条**（chat + 引导页共用 `AttachmentChips`，紧随引用条）：图片 = 48px 缩略图（`<img src=dataUrl>` 圆角 + hover 删除钮）；非图片 = 引用 chip 同款（图标 + 文件名 + ×）；横向滚动；超限拒绝项经 `connectionError` 同通道提示（无 toast 基建，同项目惯例）
+- **composer 附件条**（chat + 引导页共用 `AttachmentChips`，紧随引用条）：图片 = 48px 缩略图（`<img src=dataUrl>` 圆角 + hover 删除钮）；非图片 = 引用 chip 同款（图标 + 文件名 + ×）；横向滚动；超限拒绝项以 composer 内联红态提示（tooLarge 占位 chip + `attachTooLargeBlocked` 常驻红字；原 `connectionError` 同通道表述随 2026-12-22 状态行收敛一并订正——超限提示从未走 connectionError，见 design-layout §6）
 - **用户气泡 file part 渲染分流**（`userFileChipItems` 消费侧扩展）：`source.type==="file"` → 引用 chip（不变）；无 source 且 `url` 为 `data:` 且可显示图片（image/* 除 svg）→ **缩略图 + 点击放大**（最大高 220 圆角，`loading="lazy"` + `decoding="async"`）；无 source 非图片 → 文件名 chip（既有）
 - **点击放大**：全屏遮罩 dialog（img 最大化 contain + Esc/点击关闭）——简单模态，无缩放（桌面可后续）
 - **乐观消息附件**：optimistic 消息渲染直接用 Attachment（dataUrl img）——乐观/权威渲染形态一致（移动端 thumbnail 文档的核心结论：分叉点用 mime 而非「有无缩略图数据」）

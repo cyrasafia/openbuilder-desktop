@@ -94,7 +94,8 @@
 3. REST 响应到达仅做数据收敛：合并快照进 `sessionsByProject` + 当前作用域被动
    补开（`openChatTabPassive`，SSE 丢失的兜底，同路径幂等）；非当前作用域不
    开（切回经 §17 补开）
-4. 失败：`connectionError`（左栏状态行可见，无 toast 基建同文件菜单取舍），
+4. 失败：`console.warn` 日志（2026-12-22 修订：操作错误不进 connectionError，
+   见 design-layout §6；无 toast 基建同文件菜单取舍），
    fire-and-forget 无返回值，菜单层无等待
 
 ### 2.4 流式中的 fork
@@ -124,7 +125,8 @@
 - `POST /api/session/{sessionID}/move`，body 仅 `{directory}`；`delivery` 省略，
   由 server 默认 `steer`。
 - 移动是 durable inbox 控制项，不级联子会话。HTTP `204` 只表示准入，**不表示已经移动**；
-  `moveSession` 只管理 POST 在途标记，不做乐观 location 改写。失败经 `connectionError` 呈现。
+  `moveSession` 只管理 POST 在途标记，不做乐观 location 改写。失败落 `console.warn` 日志
+  （2026-12-22 修订：操作错误不进 connectionError，见 design-layout §6）。
 - `session.moved` 在目录闸门前消费。该事件会路由到源与目标 location，信封 directory
   不是移动后的归属依据；目标取 data 的 `projectID + location.directory + subpath`。
   双路由重复事件按相同目标幂等收敛。
@@ -182,7 +184,8 @@
   期间逐步流入（条数增长即进度）；REST 收敛后焦点不被顶替、Tab 不重复；
   源 Tab/源会话不受扰动；重复 fork 编号递增（2026-09-02 修订四）
 - SSE 丢失时：REST 响应到达被动补开（当前作用域）或切回作用域补开
-- fork 失败（断连/会话已删）经左栏状态行可见错误，无残留 Tab
+- fork 失败（断连/会话已删）落 `console.warn` 日志（2026-12-22 修订：操作错误
+  不进左栏状态行，见 design-layout §6），无残留 Tab
 - 流式中的会话可 fork（快照至当前消息边界）
 - 空闲会话可移到任意已打开项目（含跨项目，2026-12-22 起）的主工作区或现有
   worktree；当前目录不重复列出，运行中与 POST 在途禁用

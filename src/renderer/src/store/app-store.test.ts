@@ -4977,7 +4977,8 @@ describe("文件内容加载（design-file-load-streaming）", () => {
 })
 
 // 回滚到指定消息（design-message-revert §3.3）：暂存合并 + 草稿回填 + 撤销；
-// busy 先 abort 再回滚（官方 halt→stage）；409 经 connectionError 呈现
+// busy 先 abort 再回滚（官方 halt→stage）；409 经返回值 error 交付（操作错误
+// 不进 connectionError，2026-12-22 修订——见 design-layout 状态行）
 describe("回滚到指定消息（design-message-revert）", () => {
   function seedSession(): Session {
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
@@ -5143,6 +5144,7 @@ describe("回滚到指定消息（design-message-revert）", () => {
   })
 
   it("revertToMessage 409 SessionBusyError（M5 评审修复）：命中友好文案；普通 409 透传", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     seedSession()
     // v2 typed error 扁平 _tag 体（2026-10-25 活体口径）：409 + {_tag, sessionID, message}
     clientV2Of().revertStage = async () => {
@@ -5154,7 +5156,7 @@ describe("回滚到指定消息（design-message-revert）", () => {
     }
     const res = await store.revertToMessage("s1", "msg_u1")
     expect(res.ok).toBe(false)
-    expect(store.connectionError).toContain("会话仍在进行中")
+    expect(res.error).toContain("会话仍在进行中")
     // 2.1.3 WorktreeError 家族 {_tag, name, data} 并存形状：tag 双读（_tag 优先）
     clientV2Of().revertStage = async () => {
       throw new ApiError(409, "unknown", "HTTP 409: session is busy", {
@@ -5165,14 +5167,18 @@ describe("回滚到指定消息（design-message-revert）", () => {
     }
     const resTagged = await store.revertToMessage("s1", "msg_u1")
     expect(resTagged.ok).toBe(false)
-    expect(store.connectionError).toContain("会话仍在进行中")
+    expect(resTagged.error).toContain("会话仍在进行中")
     // 非 SessionBusyError 的同状态错误：透传原始消息
     clientV2Of().revertStage = async () => {
       throw new ApiError(409, "unknown", "HTTP 409: other")
     }
     const res2 = await store.revertToMessage("s1", "msg_u1")
     expect(res2.ok).toBe(false)
-    expect(store.connectionError).not.toContain("会话仍在进行中")
+    expect(res2.error).not.toContain("会话仍在进行中")
+    // 操作错误不进 connectionError（2026-12-22 修订）：只落日志
+    expect(store.connectionError).toBeNull()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it("unrevertSession：合并返回 Session（revert 清空）+ 已回填会话空种子清空输入框", async () => {
@@ -5228,6 +5234,7 @@ describe("回滚到指定消息（design-message-revert）", () => {
   })
 
   it("revertToMessage 消息不存在（v2：stage 404 MessageNotFoundError）：ok:false 且不回填", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     seedSession()
     seedUserMessage("帮我写个函数")
     clientV2Of().revertStage = async () => {
@@ -5236,7 +5243,10 @@ describe("回滚到指定消息（design-message-revert）", () => {
 
     const res = await store.revertToMessage("s1", "msg_u1")
     expect(res.ok).toBe(false)
-    expect(store.connectionError).toBeTruthy()
+    expect(res.error).toBeTruthy()
+    expect(store.connectionError).toBeNull()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
     expect(store.findSession("s1")?.revert).toBeUndefined()
     expect(store.takeRevertDraft("s1")).toBeNull()
   })
@@ -7905,7 +7915,8 @@ describe("会话 Tab 拖放移动（design-session-tab-drag-move）", () => {
     expect(move).toHaveBeenCalledWith("s1", WT1)
   })
 
-  it("moveSessionConfirmed：interrupt 失败不移（保守口径）并经 connectionError 呈现", async () => {
+  it("moveSessionConfirmed：interrupt 失败不移（保守口径），错误只落日志", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     store.sessionsByProject.set("proj1", sessionsOf(s1))
     store.sessionStatus.set("s1", { type: "busy" })
@@ -7921,7 +7932,10 @@ describe("会话 Tab 拖放移动（design-session-tab-drag-move）", () => {
     expect(move).not.toHaveBeenCalled()
     // 会话可能仍在运行：状态不被破坏（仍 active，后续入口照常禁用/确认）
     expect(store.isSessionActive("s1")).toBe(true)
-    expect(store.connectionError).toContain("boom")
+    // 操作错误不进 connectionError（2026-12-22 修订）：只落日志
+    expect(store.connectionError).toBeNull()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it("moveSessionConfirmed：确认时已空闲 → 跳过停止直接移动", async () => {
@@ -7979,7 +7993,8 @@ describe("Tab 拖拽重排与重命名（design-tab-drag-rename）", () => {
     expect(store.tabs[0]!.title).toBe("新标题")
   })
 
-  it("renameSession 失败：connectionError 可见、标题不变", async () => {
+  it("renameSession 失败：错误只落日志、标题不变", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     ;Object.assign((store as unknown as { client: Record<string, unknown> }).client, {
       updateSession: async () => {
@@ -7994,7 +8009,10 @@ describe("Tab 拖拽重排与重命名（design-tab-drag-rename）", () => {
     store.tabs = [{ kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT }]
     const ok = await store.renameSession("s1", "x")
     expect(ok).toBe(false)
-    expect(store.connectionError).toContain("boom")
+    // 操作错误不进 connectionError（2026-12-22 修订）：只落日志
+    expect(store.connectionError).toBeNull()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
     expect(store.tabs[0]!.title).toBe("s1")
   })
 
@@ -8086,7 +8104,8 @@ describe("Tab 拖拽重排与重命名（design-tab-drag-rename）", () => {
     expect(store.tabs.map((t) => t.key)).toEqual(["chat:s1"])
   })
 
-  it("forkSession 失败：connectionError 可见、不开 Tab", async () => {
+  it("forkSession 失败：错误只落日志、不开 Tab", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     clientV2Of().forkSession = async () => {
       throw new Error("fork failed")
@@ -8095,7 +8114,10 @@ describe("Tab 拖拽重排与重命名（design-tab-drag-rename）", () => {
     store.tabs = [{ kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT }]
     store.forkSession("s1")
     await new Promise((r) => setTimeout(r, 0))
-    expect(store.connectionError).toContain("fork failed")
+    // 操作错误不进 connectionError（2026-12-22 修订）：只落日志
+    expect(store.connectionError).toBeNull()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
     expect(store.tabs.map((t) => t.key)).toEqual(["chat:s1"])
   })
 

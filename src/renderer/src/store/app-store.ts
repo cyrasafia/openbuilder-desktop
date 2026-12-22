@@ -481,6 +481,10 @@ export class AppStore {
   connectionState: ConnectionState = "disconnected"
   sseStatus: SseStatus = "stopped"
   reconciling = false
+  /** 连接期失败（探活 / managed 启动）专用（design-layout 状态行 2026-12-22 修订）：
+   *  左栏红三角只反映连接健康。操作失败（发送/归档/移动等）一律 console.warn
+   *  日志，不写此槽——原全局错误汇聚语义废弃（一次瞬时失败即常亮到下次重连，
+   *  与连接状态无关，误导） */
   connectionError: string | null = null
   managedBaseUrl: string | null = null
   /** 欢迎屏（design-welcome-screen §1，2026-09-05 修订）：无激活 profile（无服
@@ -5095,7 +5099,7 @@ export class AppStore {
       return true
     } catch (e) {
       if (this.client === client) {
-        this.connectionError = e instanceof Error ? e.message : String(e)
+        console.warn("[session-move] POST 失败", sessionID, directory, e)
       }
       this.moveSourceActive.delete(sessionID)
       // POST 失败保留激活（被移动 Tab 仍在源目录）——把激活写回源作用域的
@@ -5120,7 +5124,8 @@ export class AppStore {
    * 后移动——interrupt 等 run 结算后才响应（v2 awaitSettlement，同
    * revertToMessage 前置）；回执后 SSE execution.interrupted 的 idle 投影可能
    * 晚到，主动置 idle 放行 moveSession 的 active 守卫（事件随后同值幂等）。
-   * interrupt 失败（断连等）放弃移动并经 connectionError 呈现——保守口径同
+   * interrupt 失败（断连等）放弃移动并落 console.warn 日志（2026-12-22 修订，
+   * 不再进 connectionError）——保守口径同
    * moveSession 的运行中拒绝，不盲 POST。确认时重估：弹窗期间已转空闲则
    * 直接移动（不无谓 stop）。
    */
@@ -5132,8 +5137,7 @@ export class AppStore {
         await client.interrupt(sessionID)
       } catch (e) {
         if (this.client === client) {
-          this.connectionError = e instanceof Error ? e.message : String(e)
-          this.emit()
+          console.warn("[session-move] interrupt 失败，放弃移动", sessionID, e)
         }
         return false
       }
@@ -5247,8 +5251,7 @@ export class AppStore {
       // 返回原始对象会把旧行 pid 写进新开 Tab（自愈但窗口内挂旧 id）
       return normalized
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[session-create] 失败", directory, e)
       return null
     }
   }
@@ -5512,8 +5515,7 @@ export class AppStore {
       this.emit()
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[archive] PATCH 失败", sessionID, e)
       return false
     }
   }
@@ -6054,14 +6056,16 @@ export class AppStore {
       this.emit()
       return { ok: true }
     } catch (e) {
-      // 撤回乐观 + 提示（写操作不自动重试）；connectionError 经左栏状态行可见
-      this.connectionError = e instanceof Error ? e.message : String(e)
+      // 撤回乐观 + 提示（写操作不自动重试）；失败经返回值交付，操作错误只落
+      // 日志不进 connectionError（2026-12-22 修订，见 design-layout 状态行）
+      const msg = e instanceof Error ? e.message : String(e)
+      console.warn("[send] prompt 失败", sessionID, msg, e)
       this.optimisticBySession.set(
         sessionID,
         (this.optimisticBySession.get(sessionID) ?? []).filter((o) => o.localId !== optimistic.localId),
       )
       this.emit()
-      return { ok: false, error: this.connectionError }
+      return { ok: false, error: msg }
     }
   }
 
@@ -6093,8 +6097,7 @@ export class AppStore {
       this.emit()
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[rename] PATCH 失败", sessionID, e)
       return false
     }
   }
@@ -6108,8 +6111,9 @@ export class AppStore {
    * directory 优先取调用方直传（chat Tab 作用域）——本地无源会话记录的僵尸 Tab
    * 也能发起。REST 端点为同步长操作（大会话实测 24s，timeoutMs: 0，不设超时——
    * 误判失败会在 server 实际成功时误报错误）。响应到达仅做数据收敛：合并快照 +
-   * 当前作用域被动补开（SSE 丢失的兜底，同一条路径，幂等）；失败置
-   * connectionError（左栏状态行可见），无 toast 基建同文件菜单取舍。
+   * 当前作用域被动补开（SSE 丢失的兜底，同一条路径，幂等）；失败落
+   * console.warn 日志（2026-12-22 修订：操作错误不再进 connectionError，
+   * 见 design-layout 状态行修订；无 toast 基建同文件菜单取舍）。
    */
   /** opts.directory 不参与请求（v2 fork 经 location middleware 取作用域）——
    *  仅作僵尸 Tab 守卫：本地无源会话记录且未直传时不发起（M5 评审记录） */
@@ -6140,8 +6144,7 @@ export class AppStore {
         this.emit()
       })
       .catch((e) => {
-        this.connectionError = e instanceof Error ? e.message : String(e)
-        this.emit()
+        console.warn("[fork] 失败", sessionID, e)
       })
   }
 
@@ -6316,8 +6319,7 @@ export class AppStore {
           : e instanceof Error
             ? e.message
             : String(e)
-      this.connectionError = msg
-      this.emit()
+      console.warn("[revert] stage 失败", sessionID, msg)
       return { ok: false, error: msg }
     }
   }
@@ -6345,8 +6347,7 @@ export class AppStore {
           : e instanceof Error
             ? e.message
             : String(e)
-      this.connectionError = msg
-      this.emit()
+      console.warn("[revert] clear 失败", sessionID, msg)
       return { ok: false, error: msg }
     }
   }
@@ -6517,6 +6518,9 @@ export class AppStore {
         (this.optimisticBySession.get(sessionID) ?? []).filter((o) => o.localId !== optimistic.localId),
       )
       this.emit()
+      // 操作错误只落日志（2026-12-22 修订，design-layout §6）：错误经返回值
+      // 交付（调用方草稿回填承担用户可见性）
+      console.warn("[command] 执行失败", sessionID, e)
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
   }
@@ -6990,8 +6994,7 @@ export class AppStore {
       this.patchSessionAgent(sessionID, agent)
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[model-switch] agent 切换失败", sessionID, agent, e)
       return false
     }
   }
@@ -7026,8 +7029,7 @@ export class AppStore {
       await this.setModelDefaults({ model })
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[model-switch] model 切换失败", sessionID, model, e)
       return false
     }
   }
@@ -7051,8 +7053,7 @@ export class AppStore {
       await this.setModelDefaults({ model })
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[model-switch] variant 切换失败", sessionID, model, e)
       return false
     }
   }
@@ -7220,22 +7221,21 @@ export class AppStore {
   /**
    * 新建终端 Tab：command 省略——server 走 Shell.preferred($SHELL)，与
    * server 进程的默认登录 shell 一致（如 fish）；cwd = 当前作用域目录；Tab
-   * 归作用域（directory 过滤通用）。失败经 connectionError 呈现（引导页按钮
-   * 不额外提示）。
+   * 归作用域（directory 过滤通用）。失败落 console.warn 日志（2026-12-22 修订：
+   * 操作错误不进 connectionError，见 design-layout 状态行；引导页按钮不额外提示）。
    *
    * command 省略 = server 用默认 $SHELL（v2 无 /pty/shells 端点；
    * shell 选择器留待将来按 /api/config/shell 另行设计）。
    */
   async openTerminalTab(): Promise<boolean> {
     if (!this.client || !this.scopeDirectory()) {
-      this.connectionError = "无法创建终端：未连接或无作用域"
-      this.emit()
+      console.warn("[terminal] 无法创建：未连接或无作用域")
       return false
     }
     // 入口同步捕获（M1）：await 期间作用域可能已切走——directory/projectId 用
     // 捕获值（Tab 归属创建时作用域），激活只在仍在该作用域时抢；client 同步捕获
     // （显示环境 IPC 的 await 会放大窗口：teardown 置 null 后 this.client.createPty
-    // 抛 TypeError 落 catch 变晦涩 connectionError——review 2026-09-11）
+    // 抛 TypeError 落 catch 变晦涩错误日志——review 2026-09-11）
     const client = this.client
     const directory = this.scopeDirectory()
     const projectId = this.currentProject?.id ?? ""
@@ -7264,8 +7264,7 @@ export class AppStore {
       this.emit()
       return true
     } catch (e) {
-      this.connectionError = e instanceof Error ? e.message : String(e)
-      this.emit()
+      console.warn("[terminal] createPty 失败", directory, e)
       return false
     }
   }

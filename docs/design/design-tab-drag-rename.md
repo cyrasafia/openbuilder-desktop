@@ -25,7 +25,7 @@
 ## 2. 重命名（仅 chat Tab = 会话重命名）
 
 - **双击** chat Tab 标签 → 行内输入框（本地态 `renaming: { key, value }`）：autoFocus + 全选；`Enter`/失焦提交（trim 后非空且有变化），`Esc` 取消；**IME 组合中（isComposing）不触发**（fcitx5 上屏/取消候选）；输入框 click/mousedown stopPropagation（不触发 Tab 激活）、不参与拖拽、**键盘事件不 blanket stopPropagation**（全局快捷键在重命名中仍可用）；双击另一 chat Tab 切换编辑目标时先提交旧的（未提交内容不静默丢失）
-- `store.renameSession(sessionID, title)`：`PATCH /session/{id}` `{ title}`（rest-client `updateSession` 既有）→ 成功合并回 `sessionsByProject`（`mergeSessionUpdate`，与 session.updated 事件同路径）并**即时同步 Tab 标题**（SSE 回环亦可到达，此处消除本地等待）；失败 `connectionError` 呈现、标题不变
+- `store.renameSession(sessionID, title)`：`PATCH /session/{id}` `{ title}`（rest-client `updateSession` 既有）→ 成功合并回 `sessionsByProject`（`mergeSessionUpdate`，与 session.updated 事件同路径）并**即时同步 Tab 标题**（SSE 回环亦可到达，此处消除本地等待）；失败 `console.warn` 日志、标题不变（2026-12-22 修订：操作错误不进 connectionError，见 design-layout §6）
 - 他端重命名经既有 `session.updated` 事件同步 Tab 标题（app-store `session.updated` 分支已实现，v0.1 注释"重命名 UI 无入口"至此兑现）；重命名非 chat Tab 不提供（文件名/diff 无会话语义）
 - app-store.ts:2066 附近原注释（"重命名/删除会话的 store 方法随 v0.1 会话卡片菜单一并移除"）随本功能更新
 

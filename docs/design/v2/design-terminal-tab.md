@@ -76,7 +76,7 @@
 ptyRuntimes = new Map<string, { exited: boolean; disconnected: boolean; title: string; buffer?: string }>()  // 纯内存（cursor 锚点在组件内，见 §1.2a）
 ```
 
-- `openTerminalTab()`（async）：create（不带 command） → Tab + runtime + emit；失败 connectionError。**入口同步捕获 directory/projectId**（await 期间切作用域：Tab 照开归原目录但不抢激活——防 projectId/directory 错配孤儿与跨作用域激活错位，评审 M1）
+- `openTerminalTab()`（async）：create（不带 command） → Tab + runtime + emit；失败 `console.warn` 日志（2026-12-22 修订：操作错误不进 connectionError，见 design-layout §6）。**入口同步捕获 directory/projectId**（await 期间切作用域：Tab 照开归原目录但不抢激活——防 projectId/directory 错配孤儿与跨作用域激活错位，评审 M1）
 - `ptyRuntimeFor(id)` 读；`markPtyExited` 写（emit——驱动"已退出"叠加态）；`markPtyDisconnected` 写断连标记（不 emit，§1.2a——closeTabInteractive 关闭确认判定消费）
 - `ptyConnectUrl(id, cursor?)` 三态返回：`{url}`（cursor 携带 = 续传连接）、`{gone:true}`（token 404，调用方标终态）、`null`（瞬态失败，可退避重试）
 - `closeTerminalTab(key)`：确认（UI 侧）→ `DELETE /pty/{id}`（404 静默）→ closeTab（terminal 分支：runtime 清理 + WS 由组件卸载自断）+ 入关闭栈
