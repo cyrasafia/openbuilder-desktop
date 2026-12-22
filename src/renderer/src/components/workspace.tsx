@@ -444,20 +444,42 @@ export function Workspace() {
     )
   }
 
-  const menuProject = menu
-    ? store.openedProjects.find(
-        (p) =>
-          p.id === menu.tab.projectId ||
-          p.worktree === menu.tab.directory ||
-          (p.sandboxes ?? []).includes(menu.tab.directory ?? ""),
-      ) ?? null
-    : null
-  const menuMoveTargets = menuProject
-    ? [
-        { name: t.mainWorkspace, directory: menuProject.worktree },
-        ...store.workspacesOfProject(menuProject.id),
-      ].filter((target) => target.directory !== menu?.tab.directory)
-    : []
+  // 「移动到」目标组（design-session-move-cross-project §3.3）：全部已打开
+  // 项目按项目分组——当前项目组最前，其余按 openedEntries 左栏行序
+  // （openedProjects 是 server 快照序，非用户所见序）；组内首项 = 主工作区、
+  // 后列 worktree 库存；会话当前目录项排除，组内目标全被排除时整组跳过
+  let menuMoveGroups: Array<{
+    key: string
+    project: string
+    targets: Array<{ name: string; directory: string }>
+  }> = []
+  if (menu) {
+    // 渲染前提 = 源项目已打开（与 moveSession 的 sourceOpened 守卫同口径，
+    // design-session-move-cross-project §3.3）：僵尸 Tab（源项目已关闭/快照
+    // 间隙）目标项可点但守卫静默 no-op——「点了没反应」不如隐藏整段。
+    // 重命名/Fork 不受影响（各自有目录解析兜底）
+    const menuSession = store.findSession(menu.tab.key.slice(5))
+    const sourceOpened =
+      menuSession != null && store.openedProjects.some((p) => p.id === menuSession.projectID)
+    if (sourceOpened) {
+      const entries = store.openedEntries
+      const currentIdx = entries.findIndex((e) => e.key === menu.tab.projectId)
+      const ordered =
+        currentIdx > 0
+          ? [entries[currentIdx]!, ...entries.slice(0, currentIdx), ...entries.slice(currentIdx + 1)]
+          : entries
+      menuMoveGroups = ordered
+        .map((e) => ({
+          key: e.key,
+          project: e.name,
+          targets: [
+            { name: t.mainWorkspace, directory: e.project.worktree },
+            ...store.workspacesOfProject(e.key),
+          ].filter((target) => target.directory !== menu.tab.directory),
+        }))
+        .filter((group) => group.targets.length > 0)
+    }
+  }
 
   return (
     <main className="workspace">
@@ -663,7 +685,7 @@ export function Workspace() {
           x={menu.x}
           y={menu.y}
           tab={menu.tab}
-          moveTargets={menuMoveTargets}
+          moveGroups={menuMoveGroups}
           onMove={(directory) => {
             void store.moveSession(menu.tab.key.slice(5), directory)
           }}
@@ -751,14 +773,15 @@ export function Workspace() {
 }
 
 /** Tab 右键菜单（design-session-tab-context-menu §2.1）：重命名 / fork / 移动，
- *  仅 chat Tab 触发（其余 kind 在 onContextMenu 处早退）。移动目标只列同项目
- *  主工作区与现有 worktree；运行中或移动 POST 在途时禁用目标项。
+ *  仅 chat Tab 触发（其余 kind 在 onContextMenu 处早退）。移动目标按项目分组
+ *  列全部已打开项目（2026-12-22 跨项目放宽，design-session-move-cross-project
+ *  §3.3）；运行中或移动 POST 在途时禁用目标项。
  *  复用 FileContextMenu 模式（首帧隐藏测量钳制 + capture 四触发关闭 + 浮层计数）。 */
 function TabContextMenu({
   x,
   y,
   tab,
-  moveTargets,
+  moveGroups,
   onMove,
   onRename,
   onFork,
@@ -767,7 +790,7 @@ function TabContextMenu({
   x: number
   y: number
   tab: TabEntity
-  moveTargets: Array<{ name: string; directory: string }>
+  moveGroups: Array<{ key: string; project: string; targets: Array<{ name: string; directory: string }> }>
   onMove: (directory: string) => void
   onRename: () => void
   onFork: () => void
@@ -859,26 +882,31 @@ function TabContextMenu({
       <button className="context-menu-item" onClick={() => run(onFork)}>
         {t.forkSession}
       </button>
-      {moveTargets.length > 0 && (
+      {moveGroups.length > 0 && (
         <>
           <div className="context-menu-separator" />
           <div className="context-menu-label">{t.moveSession}</div>
-          {moveTargets.map((target) => {
-            const sessionID = tab.key.slice(5)
-            const busy = store.isSessionActive(sessionID)
-            const moving = store.isSessionMoving(sessionID)
-            return (
-              <button
-                key={target.directory}
-                className="context-menu-item context-menu-target"
-                disabled={busy || moving}
-                title={busy ? t.moveSessionBusy : target.directory}
-                onClick={() => run(() => onMove(target.directory))}
-              >
-                {target.name}
-              </button>
-            )
-          })}
+          {moveGroups.map((group) => (
+            <div key={group.key}>
+              <div className="context-menu-sublabel">{group.project}</div>
+              {group.targets.map((target) => {
+                const sessionID = tab.key.slice(5)
+                const busy = store.isSessionActive(sessionID)
+                const moving = store.isSessionMoving(sessionID)
+                return (
+                  <button
+                    key={target.directory}
+                    className="context-menu-item context-menu-target"
+                    disabled={busy || moving}
+                    title={busy ? t.moveSessionBusy : target.directory}
+                    onClick={() => run(() => onMove(target.directory))}
+                  >
+                    {target.name}
+                  </button>
+                )
+              })}
+            </div>
+          ))}
         </>
       )}
     </div>,

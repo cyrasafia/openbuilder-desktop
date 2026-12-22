@@ -3310,6 +3310,13 @@
   color: var(--on-surface-variant);
   font-size: var(--text-xs);
 }
+/* 移动目标的项目分组标题（design-session-move-cross-project §3.3）：弱化 + 缩进 */
+.context-menu-sublabel {
+  padding: 4px 10px 1px 18px;
+  color: var(--on-surface-variant);
+  font-size: var(--text-xs);
+  opacity: 0.8;
+}
 .context-menu-target {
   overflow: hidden;
   text-overflow: ellipsis;

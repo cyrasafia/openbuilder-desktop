@@ -1,8 +1,10 @@
 /**
  * 左栏行 = 会话 Tab 拖放移动目标（design-session-tab-drag-move §2.3）测试：
- * - 合法性判定：同项目 + 非会话当前目录 + 移动 POST 不在途；合法行
- *   preventDefault + 设目标，当前目录行 = 清目标（"放回原处"手势）；
- * - 他项目行/在途：不受理也不清（目标粘滞——任意位置放手都移动）；
+ * - 合法性判定：非会话当前目录 + 移动 POST 不在途（2026-12-22 跨项目放宽，
+ *   design-session-move-cross-project §3.4——同项目条件删除，任意已打开项目
+ *   行皆合法，行属已打开项目由渲染保证）；合法行 preventDefault + 设目标，
+ *   会话当前目录行 = 清目标（"放回原处"手势）；
+ * - 在途：不受理也不清（目标粘滞——任意位置放手都移动）；
  * - 目标行高亮类（.drop-target）随 store.sessionDropTarget 渲染。
  * sidebar 主体历来不单测（AppStore 全量驱动），本文件为其首个聚焦用例：
  * 行级 dragover 合法性是移动安全网（错误移动 = 数据动作），值得桩测。
@@ -38,6 +40,7 @@ vi.mock("../app", () => ({
 const ROOT = "/repo"
 const WT1 = "/repo/.git/opencode-worktrees/wt1"
 const OTHER = "/other"
+const OTHER_WT = "/other/.git/opencode-worktrees/owt"
 
 const proj1: Project = {
   id: "p1",
@@ -46,7 +49,13 @@ const proj1: Project = {
   time: { created: 0, updated: 0 },
   sandboxes: [WT1],
 }
-const proj2: Project = { id: "p2", worktree: OTHER, vcs: "git", time: { created: 0, updated: 0 }, sandboxes: [] }
+const proj2: Project = {
+  id: "p2",
+  worktree: OTHER,
+  vcs: "git",
+  time: { created: 0, updated: 0 },
+  sandboxes: [OTHER_WT],
+}
 
 function makeStore(overrides: Record<string, unknown> = {}) {
   return {
@@ -69,7 +78,11 @@ function makeStore(overrides: Record<string, unknown> = {}) {
     applyEntryOrder: vi.fn(),
     isEntryActive: vi.fn(() => false),
     workspacesOfProject: vi.fn((projectId: string) =>
-      projectId === "p1" ? [{ name: "wt1", directory: WT1 }] : [],
+      projectId === "p1"
+        ? [{ name: "wt1", directory: WT1 }]
+        : projectId === "p2"
+          ? [{ name: "owt", directory: OTHER_WT }]
+          : [],
     ),
     sessionsInDirectory: vi.fn(() => []),
     isWorkspaceDeleting: vi.fn(() => false),
@@ -157,13 +170,21 @@ describe("左栏行 = 拖放移动目标（合法性判定）", () => {
     expect(storeStub.setSessionDropTarget).toHaveBeenCalledTimes(1)
   })
 
-  it("他项目行不受理也不清（目标粘滞，任意位置放手都移动）", () => {
+  it("他项目行合法（跨项目放宽）：preventDefault + 设目标", () => {
     storeStub = makeStore({ draggingChatTab: dragging() })
     render(<Sidebar />)
     const row = projectRow("p2")
 
-    expect(fireEvent.dragOver(row, { dataTransfer: DT() })).toBe(true)
-    expect(storeStub.setSessionDropTarget).not.toHaveBeenCalled()
+    expect(fireEvent.dragOver(row, { dataTransfer: DT() })).toBe(false)
+    expect(storeStub.setSessionDropTarget).toHaveBeenCalledWith(OTHER)
+  })
+
+  it("他项目 worktree 行合法（跨项目放宽）：同路径同语义", () => {
+    storeStub = makeStore({ draggingChatTab: dragging() })
+    render(<Sidebar />)
+
+    expect(fireEvent.dragOver(wsRow(OTHER_WT), { dataTransfer: DT() })).toBe(false)
+    expect(storeStub.setSessionDropTarget).toHaveBeenCalledWith(OTHER_WT)
   })
 
   it("移动 POST 在途不受理；无拖拽登记（项目行自身拖拽排序等）互不干扰", () => {
@@ -186,6 +207,14 @@ describe("左栏行 = 拖放移动目标（合法性判定）", () => {
 
     expect(wsRow(WT1).classList.contains("drop-target")).toBe(true)
     expect(projectRow("p1").classList.contains("drop-target")).toBe(false)
+  })
+
+  it("跨项目目标高亮：他项目行同判定路径", () => {
+    storeStub = makeStore({ draggingChatTab: dragging(), sessionDropTarget: OTHER })
+    render(<Sidebar />)
+
+    expect(projectRow("p2").classList.contains("drop-target")).toBe(true)
+    expect(wsRow(WT1).classList.contains("drop-target")).toBe(false)
   })
 
   it("远端移动竞态：判定按会话实时目录——快照里的旧目录行不再误判为当前目录", () => {
@@ -230,8 +259,9 @@ describe("drop 缺席兜底（dragend 落点重放判定，design-session-tab-dr
     render(<Sidebar />)
     expect(wsRow(WT1).dataset.moveGesture).toBe(WT1)
     expect(projectRow("p1").dataset.moveGesture).toBe("self")
-    // 他项目行不受理 → 无标记
-    expect(projectRow("p2").dataset.moveGesture).toBeUndefined()
+    // 他项目合法行 = 目录标记（跨项目放宽，design-session-move-cross-project §3.4）
+    expect(projectRow("p2").dataset.moveGesture).toBe(OTHER)
+    expect(wsRow(OTHER_WT).dataset.moveGesture).toBe(OTHER_WT)
 
     // 无拖拽登记（项目行自身拖拽排序等）：全部行无标记
     cleanup()

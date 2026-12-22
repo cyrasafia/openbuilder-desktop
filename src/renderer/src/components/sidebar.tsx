@@ -197,10 +197,12 @@ function worktreeCheckHint(t: Catalog, check: WorktreeDirtyCheck | undefined): s
 
 /**
  * 拖放移动的合法性判定坐标（design-session-tab-drag-move §2.3，review 二轮）：
- * dragstart 快照在拖拽手势内他端 `session.moved` 竞态下会过期——「同项目/
- * 当前目录」判定改按 findSession 实时值（Map 查询成本可忽略），无本地记录
+ * dragstart 快照在拖拽手势内他端 `session.moved` 竞态下会过期——「当前目录」
+ * 判定改按 findSession 实时值（Map 查询成本可忽略），无本地记录
  * （僵尸 Tab）回退快照（空字段本就匹配不到任何行）。提交侧守卫不受影响：
- * moveSession 全量复检，本判定只管高亮与目标设置。
+ * moveSession 全量复检，本判定只管高亮与目标设置。2026-12-22 跨项目放宽
+ * （design-session-move-cross-project §3.4）：同项目条件删除，消费方只用
+ * directory；projectId 保留在坐标结构中（design 裁定结构不变）。
  */
 function dragScopeOf(
   store: { findSession: (id: string) => { projectID?: string; directory?: string } | null },
@@ -312,16 +314,16 @@ function ProjectTree() {
       ? [...base.slice(0, slot), entries[dragIdx]!, ...base.slice(slot)]
       : entries
 
-  // 会话拖放移动的行级手势标记（design-session-tab-drag-move §2.6 修订）：渲染期
-  // 算好每行对当前拖拽的手势——合法目标行 = 目标目录（dragover 主路径 arm 不变，
-  // 兜底补 arm 用）；会话当前目录行 = "self"（放回原处手势，兜底补 disarm 用）；
-  // 无关行（他项目/移动在途/无拖拽）= 无标记。判定与行 dragover 同源（dragScopeOf
+  // 会话拖放移动的行级手势标记（design-session-tab-drag-move §2.6 修订；
+  // 2026-12-22 跨项目放宽，design-session-move-cross-project §3.4）：渲染期
+  // 算好每行对当前拖拽的手势——合法目标行 = 目录（任意已打开项目行皆可，
+  // 行属已打开项目由渲染保证）；会话当前目录行 = "self"（放回原处手势）；
+  // 无关行（移动在途/无拖拽）= 无标记。判定与行 dragover 同源（dragScopeOf
   // 实时值），随 store emit 重算
   const chatDrag = store.draggingChatTab
   const chatDragScope = chatDrag ? dragScopeOf(store, chatDrag) : null
-  const moveGestureOf = (projectId: string, directory: string): string | undefined => {
+  const moveGestureOf = (directory: string): string | undefined => {
     if (!chatDrag || !chatDragScope || store.isSessionMoving(chatDrag.sessionID)) return undefined
-    if (projectId !== chatDragScope.projectId) return undefined
     return directory === chatDragScope.directory ? "self" : directory
   }
 
@@ -412,7 +414,7 @@ function ProjectTree() {
                   (store.sessionDropTarget === e.project.worktree ? " drop-target" : "")
                 }
                 data-scope-cursor={cursor ? "" : undefined}
-                data-move-gesture={moveGestureOf(e.project.id, e.project.worktree)}
+                data-move-gesture={moveGestureOf(e.project.worktree)}
                 draggable
                 onClick={() => selectEntry(e.key)}
                 onDragStart={(ev) => {
@@ -427,12 +429,12 @@ function ProjectTree() {
                   // 会话 Tab 拖放移动（design-session-tab-drag-move §2.3）：
                   // 项目行 = 主工作区目标（同右键菜单目标集）。合法性判定取
                   // store 带外登记（dragover 阶段 getData 禁读）+ 会话实时归属；
-                  // 移动 POST 在途不受理；他项目行不清目标（粘滞——任意位置
-                  // 放手都移动）；悬停会话当前目录行 = 显式"放回原处"手势，清目标
+                  // 2026-12-22 跨项目放宽：任意已打开项目的行皆合法（同项目
+                  // 条件删除）；移动 POST 在途不受理；悬停会话当前目录行 =
+                  // 显式"放回原处"手势，清目标
                   const drag = store.draggingChatTab
                   if (!drag || store.isSessionMoving(drag.sessionID)) return
                   const scope = dragScopeOf(store, drag)
-                  if (e.project.id !== scope.projectId) return
                   if (e.project.worktree === scope.directory) {
                     store.setSessionDropTarget(null)
                     return
@@ -507,19 +509,19 @@ function ProjectTree() {
                       (store.sessionDropTarget === w.directory ? " drop-target" : "")
                     }
                     data-scope-cursor={wsCursor ? "" : undefined}
-                    data-move-gesture={moveGestureOf(e.project.id, w.directory)}
+                    data-move-gesture={moveGestureOf(w.directory)}
                     onClick={() => {
                       if (deleting) return
                       selectWorkspace(e.project.id, w.directory)
                     }}
                     onDragOver={(ev) => {
                       // 会话 Tab 拖放移动（design-session-tab-drag-move §2.3）：
-                      // worktree 行目标；合法性同项目行（deleting 行被
-                      // pointer-events:none 挡在 dragover 之前，无需另判）
+                      // worktree 行目标；合法性同项目行——2026-12-22 跨项目放宽，
+                      // 他项目 worktree 行亦合法（deleting 行被 pointer-events:none
+                      // 挡在 dragover 之前，无需另判）
                       const drag = store.draggingChatTab
                       if (!drag || store.isSessionMoving(drag.sessionID)) return
                       const scope = dragScopeOf(store, drag)
-                      if (e.project.id !== scope.projectId) return
                       if (w.directory === scope.directory) {
                         store.setSessionDropTarget(null)
                         return

@@ -7518,6 +7518,70 @@ describe("会话移动（design-session-tab-context-menu）", () => {
     expect(move).toHaveBeenCalledTimes(1)
   })
 
+  it("跨项目目标接受（2026-12-22 放宽，design-session-move-cross-project §3.5）：已打开项目 canonical/库存皆合法，目标集外拒绝", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    const OTHER = "/other"
+    const proj2: Project = {
+      id: "proj2",
+      worktree: OTHER,
+      vcs: "git",
+      time: { created: 0, updated: 0 },
+      sandboxes: [],
+    }
+    store.projects = [project(), proj2]
+    store.projectStates = {
+      default: { opened: ["proj1", "proj2"], currentProjectId: "proj1", currentWorkspaceId: null },
+    }
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    // 他项目 canonical 目录接受（跨项目）
+    await expect(store.moveSession("s1", OTHER)).resolves.toBe(true)
+    expect(move).toHaveBeenCalledTimes(1)
+    expect(move).toHaveBeenCalledWith("s1", OTHER)
+
+    // 任意目标集外路径拒绝——no-op 不发 POST（未打开项目行的精确闸门见下例）
+    await expect(store.moveSession("s1", "/elsewhere")).resolves.toBe(false)
+    expect(move).toHaveBeenCalledTimes(1)
+  })
+
+  it("目标集外精确口径：项目行存在但未打开（openedProjects 闸门）拒绝", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    const proj3: Project = {
+      id: "proj3",
+      worktree: "/proj3",
+      vcs: "git",
+      time: { created: 0, updated: 0 },
+      sandboxes: [],
+    }
+    // proj3 行在 projects 但 opened 不含（beforeEach 只开 proj1）——目标集外
+    store.projects = [project(), proj3]
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s1", "/proj3")).resolves.toBe(false)
+    expect(move).not.toHaveBeenCalled()
+  })
+
+  it("源项目未打开早退（design-session-move-cross-project §3.5）：不发 POST", async () => {
+    // 僵尸会话记录：projectID 不在 openedProjects（源项目已关闭/快照间隙）
+    const s9: Session = {
+      id: "s9",
+      projectID: "proj9",
+      directory: ROOT,
+      title: "s9",
+      time: { created: 1, updated: 1 },
+    }
+    store.sessionsByProject.set("proj9", sessionsOf(s9))
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s9", WT1)).resolves.toBe(false)
+    expect(move).not.toHaveBeenCalled()
+  })
+
   it("旧连接 move 回执不清除新连接的同会话在途守卫", async () => {
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     store.sessionsByProject.set("proj1", sessionsOf(s1))

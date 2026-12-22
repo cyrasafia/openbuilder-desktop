@@ -5015,10 +5015,16 @@ export class AppStore {
     if (!client || !session || this.movingSessions.has(sessionID) || this.isSessionActive(sessionID)) {
       return false
     }
-    const project = this.openedProjects.find((p) => p.id === session.projectID)
+    // 目标集 = 全部已打开项目的 canonical ∪ worktree 库存（2026-12-22 跨项目
+    // 放宽，design-session-move-cross-project §3.5：项目行不区分 git/伪项目）；
+    // 源项目须已打开（僵尸 Tab 无本地记录早退，既有守卫）
+    const sourceOpened = this.openedProjects.some((p) => p.id === session.projectID)
     const validTarget =
-      project != null &&
-      (project.worktree === directory || this.workspacesOfProject(project.id).some((w) => w.directory === directory))
+      sourceOpened &&
+      this.openedProjects.some(
+        (p) =>
+          p.worktree === directory || this.workspacesOfProject(p.id).some((w) => w.directory === directory),
+      )
     if (!validTarget || session.directory === directory) return false
     this.movingSessions.add(sessionID)
     this.emit()
