@@ -444,20 +444,42 @@ export function Workspace() {
     )
   }
 
-  const menuProject = menu
-    ? store.openedProjects.find(
-        (p) =>
-          p.id === menu.tab.projectId ||
-          p.worktree === menu.tab.directory ||
-          (p.sandboxes ?? []).includes(menu.tab.directory ?? ""),
-      ) ?? null
-    : null
-  const menuMoveTargets = menuProject
-    ? [
-        { name: t.mainWorkspace, directory: menuProject.worktree },
-        ...store.workspacesOfProject(menuProject.id),
-      ].filter((target) => target.directory !== menu?.tab.directory)
-    : []
+  // 「移动到」目标组（design-session-move-cross-project §3.3）：全部已打开
+  // 项目按项目分组——当前项目组最前，其余按 openedEntries 左栏行序
+  // （openedProjects 是 server 快照序，非用户所见序）；组内首项 = 主工作区、
+  // 后列 worktree 库存；会话当前目录项排除，组内目标全被排除时整组跳过
+  let menuMoveGroups: Array<{
+    key: string
+    project: string
+    targets: Array<{ name: string; directory: string }>
+  }> = []
+  if (menu) {
+    // 渲染前提 = 源项目已打开（与 moveSession 的 sourceOpened 守卫同口径，
+    // design-session-move-cross-project §3.3）：僵尸 Tab（源项目已关闭/快照
+    // 间隙）目标项可点但守卫静默 no-op——「点了没反应」不如隐藏整段。
+    // 重命名/Fork 不受影响（各自有目录解析兜底）
+    const menuSession = store.findSession(menu.tab.key.slice(5))
+    const sourceOpened =
+      menuSession != null && store.openedProjects.some((p) => p.id === menuSession.projectID)
+    if (sourceOpened) {
+      const entries = store.openedEntries
+      const currentIdx = entries.findIndex((e) => e.key === menu.tab.projectId)
+      const ordered =
+        currentIdx > 0
+          ? [entries[currentIdx]!, ...entries.slice(0, currentIdx), ...entries.slice(currentIdx + 1)]
+          : entries
+      menuMoveGroups = ordered
+        .map((e) => ({
+          key: e.key,
+          project: e.name,
+          targets: [
+            { name: t.mainWorkspace, directory: e.project.worktree },
+            ...store.workspacesOfProject(e.key),
+          ].filter((target) => target.directory !== menu.tab.directory),
+        }))
+        .filter((group) => group.targets.length > 0)
+    }
+  }
 
   return (
     <main className="workspace">
@@ -663,7 +685,7 @@ export function Workspace() {
           x={menu.x}
           y={menu.y}
           tab={menu.tab}
-          moveTargets={menuMoveTargets}
+          moveGroups={menuMoveGroups}
           onMove={(directory) => {
             void store.moveSession(menu.tab.key.slice(5), directory)
           }}
@@ -751,14 +773,15 @@ export function Workspace() {
 }
 
 /** Tab 右键菜单（design-session-tab-context-menu §2.1）：重命名 / fork / 移动，
- *  仅 chat Tab 触发（其余 kind 在 onContextMenu 处早退）。移动目标只列同项目
- *  主工作区与现有 worktree；运行中或移动 POST 在途时禁用目标项。
+ *  仅 chat Tab 触发（其余 kind 在 onContextMenu 处早退）。移动目标按项目分组
+ *  列全部已打开项目（2026-12-22 跨项目放宽，design-session-move-cross-project
+ *  §3.3）；运行中或移动 POST 在途时禁用目标项。
  *  复用 FileContextMenu 模式（首帧隐藏测量钳制 + capture 四触发关闭 + 浮层计数）。 */
 function TabContextMenu({
   x,
   y,
   tab,
-  moveTargets,
+  moveGroups,
   onMove,
   onRename,
   onFork,
@@ -767,7 +790,7 @@ function TabContextMenu({
   x: number
   y: number
   tab: TabEntity
-  moveTargets: Array<{ name: string; directory: string }>
+  moveGroups: Array<{ key: string; project: string; targets: Array<{ name: string; directory: string }> }>
   onMove: (directory: string) => void
   onRename: () => void
   onFork: () => void
@@ -777,8 +800,39 @@ function TabContextMenu({
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  // 「移动到」二级子菜单（2026-12-22 真机修订，design-session-move-cross-project
+  // §3.3）：一级父项 hover/点击展开，二级 = 分组目标列表 + 超长滚动
+  const [moveOpen, setMoveOpen] = useState(false)
+  const moveAnchorRef = useRef<HTMLDivElement>(null)
+  const submenuRef = useRef<HTMLDivElement>(null)
+  const [subPos, setSubPos] = useState<{ left: number; top: number } | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  /** hover/点击展开：仅首次展开重置定位（重开首帧隐藏测量，防旧坐标闪现）。
+   *  已展开时不得重置——moveOpen 未变则定位 effect 不重跑，重置会让子菜单
+   *  卡在 visibility:hidden（review 2026-12-22 #1） */
+  const openMove = () => {
+    if (!moveOpen) setSubPos(null)
+    setMoveOpen(true)
+  }
+
+  // 二级子菜单定位：首帧隐藏测量钳制（同主菜单模式）——默认右侧对齐父项，
+  // 右缘溢出向左翻，垂直钳制视口内
+  useLayoutEffect(() => {
+    if (!moveOpen) return
+    const anchor = moveAnchorRef.current
+    const sub = submenuRef.current
+    if (!anchor || !sub) return
+    const a = anchor.getBoundingClientRect()
+    const w = sub.offsetWidth
+    const h = sub.offsetHeight
+    const margin = 4
+    let left = a.right - 2
+    if (left + w > window.innerWidth - margin) left = Math.max(margin, a.left - w + 2)
+    const top = Math.min(Math.max(margin, a.top - 4), Math.max(margin, window.innerHeight - h - margin))
+    setSubPos({ left, top })
+  }, [moveOpen])
 
   // 首帧隐藏渲染供测量，再钳制到视口内定位（同 Popover 无闪烁模式）
   useLayoutEffect(() => {
@@ -853,32 +907,66 @@ function TabContextMenu({
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={onKeyDown}
     >
-      <button className="context-menu-item" onClick={() => run(onRename)}>
+      <button
+        className="context-menu-item"
+        onMouseEnter={() => setMoveOpen(false)}
+        onClick={() => run(onRename)}
+      >
         {t.renameTab}
       </button>
-      <button className="context-menu-item" onClick={() => run(onFork)}>
+      <button
+        className="context-menu-item"
+        onMouseEnter={() => setMoveOpen(false)}
+        onClick={() => run(onFork)}
+      >
         {t.forkSession}
       </button>
-      {moveTargets.length > 0 && (
+      {moveGroups.length > 0 && (
         <>
           <div className="context-menu-separator" />
-          <div className="context-menu-label">{t.moveSession}</div>
-          {moveTargets.map((target) => {
-            const sessionID = tab.key.slice(5)
-            const busy = store.isSessionActive(sessionID)
-            const moving = store.isSessionMoving(sessionID)
-            return (
-              <button
-                key={target.directory}
-                className="context-menu-item context-menu-target"
-                disabled={busy || moving}
-                title={busy ? t.moveSessionBusy : target.directory}
-                onClick={() => run(() => onMove(target.directory))}
+          <div className="context-menu-entry" ref={moveAnchorRef} onMouseEnter={openMove}>
+            <button
+              className="context-menu-item context-menu-parent"
+              aria-expanded={moveOpen}
+              aria-haspopup="true"
+              onClick={openMove}
+            >
+              {t.moveSession}
+              <ChevronRight className="context-menu-caret" size={14} aria-hidden />
+            </button>
+            {moveOpen && (
+              <div
+                ref={submenuRef}
+                className="popover context-menu context-menu-submenu"
+                style={
+                  subPos ? { left: subPos.left, top: subPos.top } : { left: 0, top: 0, visibility: "hidden" }
+                }
+                onContextMenu={(e) => e.preventDefault()}
               >
-                {target.name}
-              </button>
-            )
-          })}
+                {moveGroups.map((group) => (
+                  <div key={group.key}>
+                    <div className="context-menu-sublabel">{group.project}</div>
+                    {group.targets.map((target) => {
+                      const sessionID = tab.key.slice(5)
+                      const busy = store.isSessionActive(sessionID)
+                      const moving = store.isSessionMoving(sessionID)
+                      return (
+                        <button
+                          key={target.directory}
+                          className="context-menu-item context-menu-target"
+                          disabled={busy || moving}
+                          title={busy ? t.moveSessionBusy : target.directory}
+                          onClick={() => run(() => onMove(target.directory))}
+                        >
+                          {target.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>,

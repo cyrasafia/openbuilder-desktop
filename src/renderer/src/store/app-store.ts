@@ -686,6 +686,11 @@ export class AppStore {
   private closingChatSessions = new Set<string>()
   /** 移动 POST 在途会话（防重复提交；204 后清除，不代表移动已完成） */
   private movingSessions = new Set<string>()
+  /** 本端移动前源作用域的激活 Tab（§3.6 真机修订 #2 跟进，review #3）：
+   *  移动总是跟随会前置激活被移动 Tab——用户移动前正看同作用域其他 Tab 时，
+   *  relocate 的源作用域回填用该值，不被相邻 Tab 兜底覆盖；消费后清除，
+   *  POST 失败（无 relocate）在 catch 清除 */
+  private moveSourceActive = new Map<string, string | null>()
   /**
    * 拖拽中的会话 Tab 登记（design-session-tab-drag-move §2.2）：chat Tab
    * dragstart 写入、dragend/异常终了清空。dragover 阶段浏览器禁读
@@ -1543,9 +1548,33 @@ export class AppStore {
     this.sessionRegistryVersion++
 
     if (tab) {
+      // 目录未变化（僵尸 Tab 同目录 relocate / 仅 projectID 变化——moveSession
+      // 入口的等值守卫不覆盖 SSE 与快照路径）不重插：重排是用户可见动作，
+      // 无移动不得跳位（review 2026-12-22 #2）
+      const scopeChanged = tab.directory !== next.directory
       tab.directory = next.directory
       tab.projectId = next.projectID
       tab.title = next.title || next.slug || tab.title
+      // 移动落位 = 目标作用域末尾（2026-12-22 真机修订 #3，design-session-move-
+      // cross-project §3.6）：tabs 是跨作用域混序的全局数组，作用域视图 = filter
+      // 投影——保留原槽位会落在目标视图任意位置（实测：最后一个 chat Tab 后、
+      // 其他 Tab 前）。从原槽位移除后重插到目标作用域最后一个 Tab 之后，投影
+      // 末位 = 被移动 Tab；对其他作用域的相对序无感（同 applyTabOrder 的全局
+      // 槽位思路）
+      if (scopeChanged) {
+        const from = this.tabs.indexOf(tab)
+        if (from >= 0) {
+          this.tabs.splice(from, 1)
+          let insertAt = this.tabs.length
+          for (let i = this.tabs.length - 1; i >= 0; i--) {
+            if (this.tabs[i]?.directory === next.directory) {
+              insertAt = i + 1
+              break
+            }
+          }
+          this.tabs.splice(insertAt, 0, tab)
+        }
+      }
     }
     if (this.statusSources.has(sessionID)) this.statusSources.set(sessionID, next.directory)
     for (const pending of this.pendingPermissions.values()) {
@@ -1555,7 +1584,21 @@ export class AppStore {
       if (pending.sessionID === sessionID) pending.directory = next.directory
     }
 
-    if (repairSourceActive) this.scopeActiveKeys.set(previousDirectory, sourceFallback)
+    if (repairSourceActive) {
+      // 源作用域激活回填（§3.6 真机修订 #2 跟进，review #3）：移动总是跟随
+      // 的前置激活抹掉了用户原看的 Tab——本端移动记录的 pre-active 仍在源
+      // 作用域（或为 null = 引导页）时优先回填；激活的是被移动 Tab 本身
+      // （preserved = key）或无本端移动记录（他端移动）时相邻 Tab 兜底（原语义）
+      const preserved = this.moveSourceActive.get(sessionID)
+      this.moveSourceActive.delete(sessionID)
+      const restored =
+        preserved !== undefined &&
+        preserved !== key &&
+        (preserved === null || this.tabs.some((t) => t.key === preserved && t.directory === previousDirectory))
+          ? preserved
+          : sourceFallback
+      this.scopeActiveKeys.set(previousDirectory, restored)
+    }
     if (followsActive) {
       this.scopeActiveKeys.set(next.directory, key)
       const ps = this.projectStateFor()
@@ -3548,7 +3591,14 @@ export class AppStore {
     const prev = this.memorySlice()[directory]
     this.setMemory(
       directory,
-      deriveMemory(project.id, directory, this.tabs, this.activeTabKey, prev?.active ?? null),
+      deriveMemory(
+        project.id,
+        directory,
+        this.tabs,
+        this.activeTabKey,
+        prev?.active ?? null,
+        this.scopeActiveKeys.get(directory) ?? null,
+      ),
     )
   }
 
@@ -5015,20 +5065,45 @@ export class AppStore {
     if (!client || !session || this.movingSessions.has(sessionID) || this.isSessionActive(sessionID)) {
       return false
     }
-    const project = this.openedProjects.find((p) => p.id === session.projectID)
+    // 目标集 = 全部已打开项目的 canonical ∪ worktree 库存（2026-12-22 跨项目
+    // 放宽，design-session-move-cross-project §3.5：项目行不区分 git/伪项目）；
+    // 源项目须已打开（僵尸 Tab 无本地记录早退，既有守卫）
+    const sourceOpened = this.openedProjects.some((p) => p.id === session.projectID)
     const validTarget =
-      project != null &&
-      (project.worktree === directory || this.workspacesOfProject(project.id).some((w) => w.directory === directory))
+      sourceOpened &&
+      this.openedProjects.some(
+        (p) =>
+          p.worktree === directory || this.workspacesOfProject(p.id).some((w) => w.directory === directory),
+      )
     if (!validTarget || session.directory === directory) return false
     this.movingSessions.add(sessionID)
     this.emit()
     try {
+      // 移动总是跟随（2026-12-22 真机修订，design-session-move-cross-project
+      // §3.6，改写原「后台移动不抢激活」）：POST 前激活被移动 Tab——
+      // session.moved 到达后 relocateSession 的 followsActive 即切换作用域到
+      // 目标工作区（跨项目 = 项目切换），被移动 Tab 保持激活定位。守卫拒绝
+      // （上方早退）不激活；POST 失败保留激活（用户刚操作过的 Tab）。
+      // 只置 activeTabKey 不走 setActiveTab 的 syncScopeMemory——被移动 Tab
+      // 此刻仍在源目录，同步会把它的激活写进源作用域记忆、污染 relocate
+      // 回填时的 prevActive；源作用域记忆与 scopeActiveKeys 统一由 relocate
+      // 按 moveSourceActive 回填后同步。记录回填锚点后置位
+      this.moveSourceActive.set(sessionID, this.activeTabKey)
+      this.activeTabKey = `chat:${sessionID}`
+      this.emit()
       await client.moveSession(sessionID, directory)
       return true
     } catch (e) {
       if (this.client === client) {
         this.connectionError = e instanceof Error ? e.message : String(e)
       }
+      this.moveSourceActive.delete(sessionID)
+      // POST 失败保留激活（被移动 Tab 仍在源目录）——把激活写回源作用域的
+      // scopeActiveKeys 与记忆，避免「屏幕显示的 Tab」与作用域记忆/恢复失配
+      // （分支审查 2026-12-22 #2：旧行为失败不改激活无此面）
+      this.recordScopeActive(session.directory, `chat:${sessionID}`)
+      this.syncScopeMemory(session.directory)
+      this.emit()
       return false
     } finally {
       // 旧连接的迟到回执不得清除新连接同一会话的移动在途守卫。

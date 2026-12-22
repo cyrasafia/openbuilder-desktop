@@ -1,7 +1,8 @@
 # 会话 Tab 右键菜单（重命名 / Fork / 移动）— 设计文档
 
 > 对应 spec-v0.3 #10；会话移动为 2026-11-02 增补（spec-v0.5 #13，见 §2.5）。
-> chat Tab 右键弹菜单：重命名（复用双击行内编辑）、Fork、移动到同项目工作区。
+> chat Tab 右键弹菜单：重命名（复用双击行内编辑）、Fork、移动到工作区。
+> 目标集 2026-12-22 起放宽到跨项目（design-session-move-cross-project）。
 > store/通信层为主，UI 为 FileContextMenu 模式第 4 处实例。
 >
 > 参考先例（按 AGENTS.md 约定检索 `../openbuilder/docs/design-*.md`）：移动端
@@ -29,7 +30,8 @@
   浮层计数 z-order + 方向键导航），第 4 处实例；`.popover context-menu` 样式零新增。
 - 主动作：**重命名** → 复用双击路径，以 Tab 当前标题进 `renaming` 编辑态（提交/
   取消/IME 守卫全走既有 commitRename）；**Fork 会话** → `store.forkSession`。
-  「移动到」分组列同项目目标（§2.5）。动作统一"先关菜单再执行"（run 模式）。
+  「移动到」分组列已打开项目目标（§2.5；2026-12-22 起含跨项目）。动作统一
+  "先关菜单再执行"（run 模式）。
 
 ### 2.2 fork API 契约（实测 server 1.18.20）
 
@@ -104,12 +106,18 @@
 
 #### 入口与范围
 
-- 「移动到」只列**同项目主工作区 + 现有 worktree**。数据源复用
-  `workspacesOfProject`（WorktreeTable 库存优先），排除当前目录；无其他目标时不显示分组。
+> **2026-12-22 修订（目标集放宽到跨项目，design-session-move-cross-project）**：
+> 原口径「只列同项目」是沿官方 GUI 的主动保守取舍，非服务端约束（server move
+> 从未限制同项目，源码核查见该文档 §2）。本节目标集表述已按修订改写；
+> 分组呈现、守卫与拖放同步的完整决策以该文档为准。
+
+- 「移动到」列**全部已打开项目的主工作区 + 现有 worktree**（2026-12-22 起
+  含跨项目），按项目分组呈现（当前项目组最前）；数据源复用
+  `workspacesOfProject`（WorktreeTable 库存优先），排除当前目录；无目标时不显示分组。
 - 运行中会话禁用目标项。server 支持在执行边界移动，但首版遵循官方 GUI 的保守口径；
   移动 POST 在途时也禁用，防重复提交。
-- 不做任意路径输入、跨项目选择或移动时新建 worktree。首版目标集与官方
-  `SessionWorkspaceMenu` 一致。
+- 不做任意路径输入、未打开项目目标或移动时新建 worktree；已打开项目行
+  不区分 git/伪项目，目标集外路径才触发服务端伪项目建档（design-session-move-cross-project §3.2）。
 
 #### API 与完成语义
 
@@ -128,9 +136,11 @@
 - 同步更新 `sessionsByProject`、chat Tab 的 directory/projectId、源与目标 Tab 记忆、
   Tab 持久层、`statusSources` 和 pending 权限/表单目录。
 - **激活 Tab 移动 = 当前作用域跟随目标**，源作用域记录相邻 Tab 作为回退；
-  **后台 Tab 移动 = 不切作用域、不抢激活**。移出本端已打开项目时按目录卸载处理，
+  **后台 Tab 移动 = 不切作用域、不抢激活**（2026-12-22 真机修订改写：移动总是
+  跟随——POST 前激活被移动 Tab，作用域切换到目标，详见
+  design-session-move-cross-project §3.6）。移出本端已打开项目时按目录卸载处理，
   重新打开目标项目后由快照恢复。
-- 同项目目标尚未进入 worktree 库存时，`session.moved` 先登记 provisional 目录并保留
+- 目标尚未进入 worktree 库存时，`session.moved` 先登记 provisional 目录并保留
   Tab/消息/草稿。项目快照重建后重放该目录；库存实际确认前，旧库存或库存失败的对账
   不得把它当消失目录卸载。库存首次包含该目录后摘除 provisional 标记，恢复正常删除对账。
 - SSE 丢失时，目标目录快照中的同 id、新 location 走同一 `relocateSession`。
@@ -174,7 +184,8 @@
 - SSE 丢失时：REST 响应到达被动补开（当前作用域）或切回作用域补开
 - fork 失败（断连/会话已删）经左栏状态行可见错误，无残留 Tab
 - 流式中的会话可 fork（快照至当前消息边界）
-- 空闲会话可移到同项目主工作区或现有 worktree；当前目录不重复列出，运行中与 POST 在途禁用
+- 空闲会话可移到任意已打开项目（含跨项目，2026-12-22 起）的主工作区或现有
+  worktree；当前目录不重复列出，运行中与 POST 在途禁用
 - `204` 后本地目录不提前变化；`session.moved` 到达后 Tab key、消息与草稿保留，
   激活会话跟随目标作用域，后台会话不抢激活
 - 丢失 `session.moved` 时由目标快照收敛；迟到旧源快照不移回旧目录

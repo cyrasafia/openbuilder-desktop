@@ -7518,6 +7518,113 @@ describe("会话移动（design-session-tab-context-menu）", () => {
     expect(move).toHaveBeenCalledTimes(1)
   })
 
+  it("跨项目目标接受（2026-12-22 放宽，design-session-move-cross-project §3.5）：已打开项目 canonical/库存皆合法，目标集外拒绝", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    const OTHER = "/other"
+    const proj2: Project = {
+      id: "proj2",
+      worktree: OTHER,
+      vcs: "git",
+      time: { created: 0, updated: 0 },
+      sandboxes: [],
+    }
+    store.projects = [project(), proj2]
+    store.projectStates = {
+      default: { opened: ["proj1", "proj2"], currentProjectId: "proj1", currentWorkspaceId: null },
+    }
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    // 他项目 canonical 目录接受（跨项目）
+    await expect(store.moveSession("s1", OTHER)).resolves.toBe(true)
+    expect(move).toHaveBeenCalledTimes(1)
+    expect(move).toHaveBeenCalledWith("s1", OTHER)
+    // 移动总是跟随（§3.6 真机修订）：POST 前激活被移动 Tab——relocateSession
+    // 的 followsActive 据此在事件到达时切换作用域到目标
+    expect(store.activeTabKey).toBe("chat:s1")
+
+    // 任意目标集外路径拒绝——no-op 不发 POST（未打开项目行的精确闸门见下例）
+    await expect(store.moveSession("s1", "/elsewhere")).resolves.toBe(false)
+    expect(move).toHaveBeenCalledTimes(1)
+  })
+
+  it("目标集外精确口径：项目行存在但未打开（openedProjects 闸门）拒绝", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    const proj3: Project = {
+      id: "proj3",
+      worktree: "/proj3",
+      vcs: "git",
+      time: { created: 0, updated: 0 },
+      sandboxes: [],
+    }
+    // proj3 行在 projects 但 opened 不含（beforeEach 只开 proj1）——目标集外
+    store.projects = [project(), proj3]
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s1", "/proj3")).resolves.toBe(false)
+    expect(move).not.toHaveBeenCalled()
+  })
+
+  it("源项目未打开早退（design-session-move-cross-project §3.5）：不发 POST", async () => {
+    // 僵尸会话记录：projectID 不在 openedProjects（源项目已关闭/快照间隙）
+    const s9: Session = {
+      id: "s9",
+      projectID: "proj9",
+      directory: ROOT,
+      title: "s9",
+      time: { created: 1, updated: 1 },
+    }
+    store.sessionsByProject.set("proj9", sessionsOf(s9))
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s9", WT1)).resolves.toBe(false)
+    expect(move).not.toHaveBeenCalled()
+  })
+
+  it("移动总是跟随：源作用域回填用户原看的 Tab，不被相邻兜底覆盖（review #3）", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    const s0 = session("s0", ROOT, { created: 2, updated: 2 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1, s0))
+    store.tabs = [
+      { kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT },
+      { kind: "chat", key: "chat:s0", projectId: "proj1", title: "s0", directory: ROOT },
+    ]
+    store.activeTabKey = "chat:s0" // 用户正看 s0，右键后台 s1 移动
+    const move = vi.fn(async () => undefined)
+    clientV2Of().moveSession = move
+
+    await store.moveSession("s1", WT1) // POST 前置激活 s1（跟随信号）
+    expect(store.activeTabKey).toBe("chat:s1")
+    dispatchMoved() // 事件到达：跟随目标作用域 + 源作用域回填 s0
+
+    expect(store.activeTabKey).toBe("chat:s1")
+    expect(store.scopeQuery.directory).toBe(WT1)
+    const priv = store as unknown as { scopeActiveKeys: Map<string, string | null> }
+    expect(priv.scopeActiveKeys.get(ROOT)).toBe("chat:s0")
+    expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s0"], active: "s0" })
+  })
+
+  it("POST 失败保留激活：激活写回源作用域 scopeActiveKeys 与记忆（分支审查 #2）", async () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1))
+    store.tabs = [{ kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT }]
+    const move = vi.fn(async () => {
+      throw new Error("boom")
+    })
+    clientV2Of().moveSession = move
+
+    await expect(store.moveSession("s1", WT1)).resolves.toBe(false)
+    // 失败保留激活（§3.6）——被移动 Tab 仍在源目录，激活态与作用域记忆一致
+    expect(store.activeTabKey).toBe("chat:s1")
+    const priv = store as unknown as { scopeActiveKeys: Map<string, string | null> }
+    expect(priv.scopeActiveKeys.get(ROOT)).toBe("chat:s1")
+    expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s1"], active: "s1" })
+  })
+
   it("旧连接 move 回执不清除新连接的同会话在途守卫", async () => {
     const s1 = session("s1", ROOT, { created: 1, updated: 1 })
     store.sessionsByProject.set("proj1", sessionsOf(s1))
@@ -7599,13 +7706,36 @@ describe("会话移动（design-session-tab-context-menu）", () => {
     expect(store.scopeQuery.directory).toBe(WT1)
     expect(priv.scopeActiveKeys.get(ROOT)).toBe("chat:s0")
     expect(priv.scopeActiveKeys.get(WT1)).toBe("chat:s1")
-    expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s0"], active: null })
-    expect(store.tabMemory.default?.[WT1]).toEqual({ projectId: "proj1", tabs: ["s1", "s2"], active: "s1" })
+    expect(store.tabMemory.default?.[ROOT]).toEqual({ projectId: "proj1", tabs: ["s0"], active: "s0" })
+    expect(store.tabMemory.default?.[WT1]).toEqual({ projectId: "proj1", tabs: ["s2", "s1"], active: "s1" })
+    // 移动落位 = 目标作用域末尾（真机修订 #3）：全局数组重插到 WT1 最后一个
+    // Tab（s2）之后
+    expect(store.tabs.map((t) => t.key)).toEqual(["chat:s0", "chat:s2", "chat:s1"])
     expect(priv.statusSources.get("s1")).toBe(WT1)
     expect(store.pendingPermissions.get("s1")?.directory).toBe(WT1)
     expect(store.pendingQuestions.get("frm1")?.directory).toBe(WT1)
     expect(store.chatDraftFor("s1")).toBe("未发送草稿")
     expect(store.messagesBySession.get("s1")?.has("msg1")).toBe(true)
+  })
+
+  it("移动落位 = 目标作用域末尾（真机修订 #3）：混序全局数组下落在最后一个 Tab 后", () => {
+    const s1 = session("s1", ROOT, { created: 1, updated: 1 })
+    const s2 = session("s2", WT1, { created: 2, updated: 2 })
+    store.sessionsByProject.set("proj1", sessionsOf(s1, s2))
+    // 全局混序（真机复现形态）：目标作用域的 chat Tab 与非 chat Tab 之间夹着
+    // 源作用域 Tab——原槽位投影落在最后一个 chat Tab 后、其他 Tab 前
+    store.tabs = [
+      { kind: "chat", key: "chat:s2", projectId: "proj1", title: "s2", directory: WT1 },
+      { kind: "chat", key: "chat:s1", projectId: "proj1", title: "s1", directory: ROOT },
+      { kind: "file", key: "file:x", projectId: "proj1", title: "x", directory: WT1 },
+    ] as typeof store.tabs
+    store.activeTabKey = "chat:s1"
+
+    dispatchMoved()
+
+    // 重插到 WT1 最后一个 Tab（file:x）之后——被移动 Tab = 目标作用域末位
+    expect(store.tabs.map((t) => t.key)).toEqual(["chat:s2", "file:x", "chat:s1"])
+    expect(store.activeTabKey).toBe("chat:s1")
   })
 
   it("目标 worktree 尚未入库存时保留状态，旧库存或失败库存对账也不得误卸载", async () => {

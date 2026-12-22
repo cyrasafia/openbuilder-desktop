@@ -107,11 +107,18 @@ function chatTab(key: string, title: string, directory: string) {
 
 function makeStore(tabs: ReturnType<typeof chatTab>[], scopeDir = DIR_A) {
   const renameSession = vi.fn(async () => true)
+  const projects = [
+    { id: "p1", directory: DIR_A, worktree: DIR_A, sandboxes: [DIR_B] },
+    { id: "p2", directory: DIR_B, worktree: DIR_B, sandboxes: [] },
+  ]
   return {
     store: null as unknown,
-    openedProjects: [
-      { id: "p1", directory: DIR_A, worktree: DIR_A, sandboxes: [DIR_B] },
-      { id: "p2", directory: DIR_B, worktree: DIR_B, sandboxes: [] },
+    openedProjects: projects,
+    // 「移动到」目标分组数据源（design-session-move-cross-project §3.3）：
+    // openedEntries 行序 = 左栏打开序（组排序依据）
+    openedEntries: [
+      { key: "p1", name: "repo", directory: DIR_A, project: projects[0] },
+      { key: "p2", name: "other", directory: DIR_B, project: projects[1] },
     ],
     tabs,
     activeTab: tabs[0] ?? null,
@@ -133,6 +140,9 @@ function makeStore(tabs: ReturnType<typeof chatTab>[], scopeDir = DIR_A) {
     isSessionActive: vi.fn(() => false),
     isSessionMoving: vi.fn(() => false),
     moveSession: vi.fn(async () => true),
+    // 移动段渲染前提（design-session-move-cross-project §3.3）：源项目已打开
+    // ——findSession 须返回带 projectID 的记录（僵尸 Tab = null 时移动段隐藏）
+    findSession: vi.fn(() => ({ projectID: "p1" })),
     // ChatView 挂载所需（chat Tab 激活时右侧内容区渲染；重命名流不涉及，
     // 给空值桩让挂载成功）
     chatDraftFor: vi.fn(() => ""),
@@ -142,7 +152,6 @@ function makeStore(tabs: ReturnType<typeof chatTab>[], scopeDir = DIR_A) {
     runningBackgroundTasks: vi.fn(() => []),
     taskDetailVersion: 0,
     consumeTaskDetailRequest: vi.fn(() => null),
-    findSession: vi.fn(() => null),
     chatScrollFor: vi.fn(() => null),
     setChatScroll: vi.fn(),
     // 专注态记忆（design-focus-mode §3.2b，2026-10-18 交互改版）
@@ -292,17 +301,115 @@ describe("Tab 行内重命名（失焦不提交的语义收敛）", () => {
   })
 })
 
-describe("chat Tab 移动菜单", () => {
-  it("列出同项目的其他工作区，点击后移动被右键的会话", async () => {
+describe("chat Tab 移动菜单（2026-12-22 两级子菜单 + 跨项目分组，design-session-move-cross-project §3.3）", () => {
+  it("按项目分组：当前项目组最前、当前目录项排除，点击同项目目标移动", async () => {
     storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    // 两级菜单：先展开二级（点击父项）
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
-    expect(screen.queryByRole("button", { name: "主工作区" })).toBeNull()
-    fireEvent.click(await screen.findByRole("button", { name: "b" }))
+    await screen.findByText("repo")
+    // 当前目录项（DIR_A 主工作区）排除：p1 组 = [b]；p2 组 = [主工作区(DIR_B)]
+    // 组序：当前项目组（repo）最前，其余按 openedEntries 左栏行序（other）
+    const repo = screen.getByText("repo")
+    const other = screen.getByText("other")
+    expect(repo.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
+    fireEvent.click(screen.getByRole("button", { name: "b" }))
     const store = storeStub as unknown as { moveSession: ReturnType<typeof vi.fn> }
     expect(store.moveSession).toHaveBeenCalledWith("s1", DIR_B)
+  })
+
+  it("二级为滚动容器：.context-menu-submenu 挂载且父项带展开态", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
+
+    const sub = document.querySelector(".context-menu-submenu") as HTMLElement
+    expect(sub).not.toBeNull()
+    expect(sub.classList.contains("popover")).toBe(true)
+    expect((screen.getByRole("button", { name: "移动到" }) as HTMLButtonElement).ariaExpanded).toBe("true")
+    // 选目标后整菜单关闭，子菜单随之卸载
+    fireEvent.click(screen.getByRole("button", { name: "b" }))
+    expect(document.querySelector(".context-menu-submenu")).toBeNull()
+  })
+
+  it("hover 父项展开二级，悬停其他一级项收起", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    await screen.findByText("重命名")
+
+    fireEvent.mouseEnter(screen.getByText("移动到").closest(".context-menu-entry") as HTMLElement)
+    expect(document.querySelector(".context-menu-submenu")).not.toBeNull()
+    fireEvent.mouseEnter(screen.getByText("重命名"))
+    expect(document.querySelector(".context-menu-submenu")).toBeNull()
+  })
+
+  it("子菜单展开后再次点击父项仍可见（不卡隐藏态，review #1）", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    const parent = await screen.findByRole("button", { name: "移动到" })
+    fireEvent.mouseEnter(parent.closest(".context-menu-entry") as HTMLElement)
+    expect(document.querySelector(".context-menu-submenu")).not.toBeNull()
+
+    // hover 已展开再点击：不重置定位（moveOpen 未变，effect 不重跑）——
+    // 子菜单保持可见（曾复现为 visibility:hidden 卡死态）
+    fireEvent.click(parent)
+    const sub = document.querySelector(".context-menu-submenu") as HTMLElement
+    expect(sub).not.toBeNull()
+    expect(sub.style.visibility).not.toBe("hidden")
+  })
+
+  it("↑/↓ 全容器遍历：父项 ArrowDown 进入二级目标项", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    const parent = await screen.findByRole("button", { name: "移动到" })
+    fireEvent.click(parent)
+
+    // DOM 序：重命名 / Fork / 移动到（父项）/ 二级目标（b、主工作区）
+    parent.focus()
+    fireEvent.keyDown(parent, { key: "ArrowDown" })
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "b" }))
+  })
+
+  it("跨项目目标：他项目组列其主工作区，点击后移动", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
+
+    // 主工作区按钮 = p2 canonical DIR_B（p1 的 DIR_A 主工作区被当前目录排除）
+    fireEvent.click(await screen.findByRole("button", { name: "主工作区" }))
+    const store = storeStub as unknown as { moveSession: ReturnType<typeof vi.fn> }
+    expect(store.moveSession).toHaveBeenCalledWith("s1", DIR_B)
+    expect(screen.queryByText("移动到")).toBeNull()
+  })
+
+  it("组内目标全被当前目录排除时整组跳过", async () => {
+    // 会话目录 = DIR_B：p1 组 = [主工作区(DIR_A)]（worktree b 被排除），
+    // p2 组 = [主工作区(DIR_B) 被排除] → 空组不渲染
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_B)], DIR_B)
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
+
+    await screen.findByText("移动到")
+    expect(screen.queryByText("repo")).not.toBeNull()
+    expect(screen.queryByText("other")).toBeNull()
+  })
+
+  it("源项目未打开（僵尸 Tab）隐藏移动段——与 moveSession 守卫同口径", async () => {
+    storeStub = makeStore([chatTab("chat:s1", "标题A", DIR_A)])
+    ;(storeStub.findSession as ReturnType<typeof vi.fn>).mockReturnValue(null)
+    render(<Workspace />)
+    fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+
+    await screen.findByText("重命名") // 菜单本身照常弹出（重命名/Fork 不受影响）
     expect(screen.queryByText("移动到")).toBeNull()
   })
 
@@ -315,6 +422,7 @@ describe("chat Tab 移动菜单", () => {
     store.isSessionActive.mockReturnValue(true)
     render(<Workspace />)
     fireEvent.contextMenu(screen.getByText("标题A").closest(".tab") as HTMLElement)
+    fireEvent.click(await screen.findByRole("button", { name: "移动到" }))
 
     const target = await screen.findByRole("button", { name: "b" })
     expect((target as HTMLButtonElement).disabled).toBe(true)
