@@ -67,7 +67,7 @@ npm run build
 # Linux 安装包（electron-builder）
 npm run package:linux
 
-# macOS 安装包（需在 macOS 机器上执行；产物为未签名 dmg）
+# macOS 安装包（需在 macOS 机器上执行；产物为 ad-hoc 签名 dmg）
 npm run package:mac
 
 # 三平台自动发布：推送 v* tag 触发 release workflow——
@@ -152,7 +152,7 @@ npm run build
 # Linux installer (electron-builder)
 npm run package:linux
 
-# macOS installer (must run on macOS; produces an unsigned dmg)
+# macOS installer (must run on macOS; produces an ad-hoc signed dmg)
 npm run package:mac
 
 # Automated three-platform release: pushing a v* tag triggers the release
