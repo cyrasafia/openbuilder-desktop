@@ -69,10 +69,27 @@ jobs:
       - name: Build renderer/main/preload bundles
         run: npm run build
 
-      - name: Build macOS dmg (x64 + arm64, unsigned)
+      - name: Build macOS dmg (x64 + arm64, ad-hoc signed)
         # --config 必须显式传：electron-builder 自动发现不认 electron-builder.config.ts
         # 这个文件名（只认 electron-builder.{yml,json,js,cjs,ts}），裸跑读不到配置
         run: npx electron-builder --mac --publish never --config electron-builder.config.ts
+
+      # ad-hoc 签名验签防回归：identity: "-" 的 ad-hoc 包若坏（如 electron-builder
+      # 行为再变退回未封存 bundle），本地上手测不出（CI 文件无 quarantine，Gatekeeper
+      # 不检查），只有显式 codesign verify 能暴露。对最终 dmg 挂载验 .app，验的是
+      # 真正发出的产物（electron-builder.config.ts mac.identity 决策见其头注释）
+      - name: Verify dmg ad-hoc signature
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for dmg in release/*.dmg; do
+            mountdir=$(mktemp -d)
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mountdir"
+            codesign --verify --deep --strict "$mountdir"/*.app
+            # detach 偶发 Resource busy；守门语义在 codesign，清理失败不重跑 release
+            hdiutil detach "$mountdir" || true
+            rm -rf "$mountdir"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
