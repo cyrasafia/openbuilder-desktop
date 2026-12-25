@@ -1,6 +1,8 @@
 # managed 模式配置流程完善设计
 
 > **v2 迁移注记（2026-09-29，M6d）**：探活/健康等待换 `GET /api/info`（managed spawn 健康与发现扫描同源）；v0.5 起仅支持 v2 server，`MIN_SERVER_VERSION`（1.0.66，v1 单流要求）已无意义——连接期 v2 版本前缀校验即淘汰 v1。
+>
+> **spawn 前版本预判（2026-12-25 增补）**：仅靠健康等待淘汰 v1 有盲区——v1 二进制能正常 serve、无 stderr、不退出，健康等待的 2.x 校验永不通过 → 白等 20s 报假「启动超时。stderr 尾部:」（空尾，macOS 1.18.31 实报）。`doStart` 在 `--version` 探测后即以 `belowMinServerVersion`（基线 2.0.0，与连接期警告同口径）快速失败，报错带实测版本；无法解析的版本串从宽放行，权威闸门仍在健康等待。
 
 
 对应 [spec-v0.4.md](../../spec/spec-v0.4.md) 功能 #2。四个子项：profile 表单按模式分化、版本检测、崩溃自动重启、日志可观察。依赖功能 #3 的扫描（[design-auto-scan.md](../design-auto-scan.md)，已合并）。
@@ -62,7 +64,7 @@
 
 ## 6. 测试
 
-- `managed-core.test.ts`：崩溃 → 退避序列（1/2/4…封顶 30）→ restarted 事件（新端口凭据）；主动 stop 不重启；start 序列失败（健康超时）不进环；显式 start 取代排队退避并清零 attempt；established 语义（健康前退出不进环）；startInFlight 去重
+- `managed-core.test.ts`：崩溃 → 退避序列（1/2/4…封顶 30）→ restarted 事件（新端口凭据）；主动 stop 不重启；start 序列失败（健康超时）不进环；显式 start 取代排队退避并清零 attempt；established 语义（健康前退出不进环）；startInFlight 去重；v1 版本 spawn 前预判快速失败（不 spawn，2026-12-25）
 - `shared/semver.test.ts`：正常比较、补零（1.0 vs 1.0.66）、预发布后缀、无法解析
 - `settings-dialog` 组件测试：managed 表单隐藏 URL/凭据、显示二进制路径与候选；attach 表单字段齐全
 

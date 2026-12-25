@@ -53,7 +53,8 @@ function makeDeps(over: Partial<ControllerDeps> = {}) {
       return c
     }) as unknown as ControllerDeps["spawnImpl"],
     findFreePort: async () => ++port,
-    probeVersion: async () => "1.18.20",
+    // v2 版本串（v2-only spawn 前预判会拒 v1，默认桩须能过闸）
+    probeVersion: async () => "2.4.1",
     waitHealthy: async () => {},
     emit: (e) => events.push(e),
     randomPassword: () => `pw-${++port}`,
@@ -76,7 +77,7 @@ describe("ManagedServerController", () => {
     const c = new ManagedServerController(deps)
     const res = await c.start({ binaryPath: "/custom/opencode" })
     expect(res.ok).toBe(true)
-    expect(res.version).toBe("1.18.20")
+    expect(res.version).toBe("2.4.1")
     expect(res.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(res.username).toBe("opencode")
     expect(res.password).toBeTruthy()
@@ -104,6 +105,17 @@ describe("ManagedServerController", () => {
     expect(spawns.length).toBe(0)
   })
 
+  it("v1 版本 spawn 前预判快速失败：不 spawn、报版本不支持（不等健康超时）", async () => {
+    const { deps, spawns } = makeDeps({ probeVersion: async () => "1.18.31" })
+    const c = new ManagedServerController(deps)
+    const res = await c.start()
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain("版本不支持")
+    expect(res.error).toContain("1.18.31")
+    expect(spawns.length).toBe(0)
+    expect(c.alive).toBe(false)
+  })
+
   it("崩溃后退避重启：exit → restart 事件 → 定时器到点 respawn → restarted（新端口/密码）", async () => {
     const { deps, events, spawns } = makeDeps()
     const c = new ManagedServerController(deps)
@@ -127,7 +139,7 @@ describe("ManagedServerController", () => {
         baseUrl: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/),
         username: "opencode",
         password: expect.any(String),
-        version: "1.18.20",
+        version: "2.4.1",
       },
     })
     if (restarted?.event === "restarted") {
@@ -169,7 +181,7 @@ describe("ManagedServerController", () => {
   it("退避封顶 30s 无限重试", async () => {
     let versionOk = true
     const { deps, events, spawns } = makeDeps({
-      probeVersion: async () => (versionOk ? "1.18.20" : null),
+      probeVersion: async () => (versionOk ? "2.4.1" : null),
     })
     const c = new ManagedServerController(deps)
     await c.start()
@@ -294,7 +306,7 @@ describe("ManagedServerController（review 第二轮回归）", () => {
     const { deps, spawns } = makeDeps({
       probeVersion: () =>
         new Promise<string | null>((r) => {
-          releaseProbe = () => r("1.18.20")
+          releaseProbe = () => r("2.4.1")
         }),
     })
     const c = new ManagedServerController(deps)

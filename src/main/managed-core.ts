@@ -3,6 +3,7 @@
  * 不 import electron（BrowserWindow 广播由 wiring 层注入）。依赖注入供单测。
  */
 import { spawn, type ChildProcess } from "node:child_process"
+import { belowMinServerVersion } from "../shared/semver"
 
 export interface ManagedStartResult {
   ok: boolean
@@ -166,6 +167,17 @@ export class ManagedServerController {
     }
     if (version === null) {
       return { ok: false, error: `无法执行 ${bin} --version（不存在或不可执行）` }
+    }
+    // v2-only spawn 前预判（design-managed-config v2 迁移注记，2026-12-25 补）：
+    // v1 二进制能正常 serve 且无 stderr，仅靠健康等待的 2.x 版本校验淘汰会白等
+    // 20s 报假「启动超时」（macOS 1.18.31 实报）——spawn 前快速失败、报因明确。
+    // 无法解析的版本串从宽放行（belowMinServerVersion 语义），权威闸门仍在健康
+    // 等待；v 前缀等达标格式串（如 v2.4.1）预判放行、由其 startsWith("2.") 兜底
+    if (belowMinServerVersion(version)) {
+      return {
+        ok: false,
+        error: `服务器版本不支持：${version}（v0.5 起仅支持 opencode v2，请升级二进制）`,
+      }
     }
     // doStart 自身 await 边界校验（review 第二轮 P2）：stop() 落在探测/找端口
     // 窗口时 killChild 是 no-op（child 未 spawn），不校验会继续 spawn 出孤儿 server
