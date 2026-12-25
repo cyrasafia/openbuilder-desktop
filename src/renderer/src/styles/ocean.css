@@ -1,0 +1,284 @@
+/* 只在海洋主题生效。根节点同时覆盖挂在 body 下的 portal。
+   vendor Markdown 带 :root[data-theme] 前缀，局部规则保留同等优先级。 */
+:root[data-theme-family="ocean"][data-theme] {
+  .title-bar {
+    color: var(--on-surface);
+    background: var(--surface);
+    border-bottom-color: transparent;
+  }
+
+  /* 用透明边框留出外围空隙。面板不创建层叠上下文，内部模态可覆盖整窗。
+     保留调宽手柄的 6px 命中区和原面板 border-box 宽度。 */
+  .sidebar, .file-panel {
+    padding: 4px 2px 2px;
+    border: solid transparent;
+    border-width: 0 4px 6px;
+    background-clip: padding-box;
+    border-radius: calc(var(--radius-dialog) + 4px);
+  }
+  .sidebar-heading {
+    height: var(--tabbar-h);
+    padding: 0 10px 0 14px;
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    color: var(--on-surface);
+  }
+  .sidebar-footer {
+    padding: 8px 10px;
+    border-top: none;
+    color: var(--on-surface);
+  }
+  .sidebar .project-row { padding: 5px 6px 5px 8px; gap: 8px; }
+  .sidebar .ws-row { padding-left: 20px; }
+
+  /* 用透明边框隔开标签。保留 Tab 的 96px 最小宽度和整高点击区。 */
+  .tabbar {
+    background: var(--surface);
+    border-bottom: none;
+  }
+  .tab:not(.dragging) {
+    border: 2px solid transparent;
+    padding-inline: 12px 7px;
+    border-radius: calc(var(--radius-card) + 2px);
+    background-color: var(--surface-container-low);
+    background-clip: padding-box;
+  }
+  .tab.active .tab-label { font-weight: var(--weight-semibold); }
+  .tab.active .tab-close:not(:hover, :focus-visible) { color: var(--primary); }
+  .tab.active::after { content: none; }
+  .tree-row, .ms-seg, .btn-primary, .btn-tonal, .btn-danger, .pending-option {
+    border-radius: var(--radius-card);
+  }
+  .tree-row:not(.disabled, .active, .drop-target, .dragging, .scope-cursor):is(:hover, :focus-visible),
+  .tab:not(.active, .dragging):is(:hover, :focus-visible),
+  .context-menu-item:enabled:is(:hover, :focus-visible),
+  .ms-row.focused:not(.selected), .command-row.selected {
+    background-color: var(--row-hover);
+  }
+  .tab.active:not(.dragging), .ms-seg.active, .ms-row.selected, .pending-option.active,
+  .tab-overflow-row.active, .tab-overflow-row.active .tab-overflow-item,
+  .open-with-row.selected, .profile-row.active {
+    background-color: var(--primary-container);
+    color: var(--primary);
+  }
+  .tree-row.active:not(.drop-target, .dragging, .scope-cursor), .tree-row.selected {
+    background-color: var(--primary-container);
+    color: var(--on-surface);
+  }
+  .tree-row.active:not(.dragging)::before {
+    content: "";
+    position: absolute;
+    left: 1px;
+    top: calc(50% - 8px);
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .ms-row.selected.focused, .ms-row.selected:focus-visible,
+  .pending-option.active:focus-visible, .tree-row.active:focus-visible,
+  .ms-seg.active:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .tree-row.active .tree-label { color: var(--on-surface); }
+  .tree-row.active .row-actions {
+    background: linear-gradient(to right, transparent, var(--primary-container) 40px);
+  }
+
+  .tree-row > :is(.ws-icon, .file-icon) {
+    color: var(--icon-fg);
+    flex-shrink: 0;
+  }
+  .tree-row.active > :is(.ws-icon, .file-icon) { color: var(--accent); }
+  .status-dot.session-idle .core { opacity: 1; }
+  .status-cluster .status-dot.pending { --session-dot-color: var(--status-waiting); }
+  .status-cluster .status-dot.running { --session-dot-color: var(--success-fg); }
+  .status-cluster .status-dot.error { --session-dot-color: var(--error); }
+  :is(.sidebar-resize, .filepanel-resize, .csv-resizer):is(:hover, :active)::after {
+    background: var(--accent);
+  }
+
+  /* 表单、菜单与弹窗。遮罩不覆盖图片放大器。 */
+  .dialog-mask:not(.image-zoom) { background: var(--modal-mask); }
+  .dialog, .welcome-card, .popover, .command-hints, .md-toc {
+    background: var(--surface-container);
+    border: 1px solid var(--outline-variant);
+    box-shadow: var(--shadow-menu);
+  }
+  .dialog, .welcome-card {
+    border-radius: var(--radius-dialog);
+    box-shadow: var(--shadow-dialog);
+  }
+  .settings-appearance .form-label { color: var(--on-surface); }
+  .settings-tabs { overflow-x: auto; flex-shrink: 0; }
+  .settings-tabs button { white-space: nowrap; }
+  .form-label select { color: var(--on-surface); }
+  .settings-tabs button.active {
+    color: var(--primary);
+    border-color: var(--accent);
+  }
+  .form-label :is(input, select), .dialog-search, .ms-search, .pending-custom-input,
+  .browser-address, .find-input, .tab-label-input {
+    background: var(--surface-container);
+    border-color: var(--control-border);
+    border-radius: var(--radius-card);
+  }
+  :is(input, textarea)::placeholder { color: var(--on-surface-variant); opacity: 1; }
+  :is(input, select, textarea):focus, .form-label :is(input, select):focus,
+  .code-view-host .cm-panel.cm-search input:focus { border-color: var(--accent); }
+  input[type="checkbox"] { accent-color: var(--emphasis-bg); }
+  input[type="checkbox"]:focus-visible { outline-color: var(--accent); }
+  .find-input.no-match, .find-input.no-match:focus { border-color: var(--error); }
+  .btn-danger, .dialog-actions .btn-primary.danger {
+    color: var(--emphasis-fg);
+    background: var(--danger-bg);
+  }
+  .btn-primary:hover:enabled, .btn-primary:focus-visible:enabled { filter: brightness(0.95); }
+  .error-card, .form-note.attach-error, .ref-chip.too-large, .confirm-hint.danger,
+  .branch-notice, .bg-task-row-action.danger, .pending-card-error, .pending-connect-error { color: var(--error); }
+  .error-card { background: var(--error-container); }
+  .welcome-copied { color: var(--success-fg); }
+
+  /* 原 600px 内容下限在高缩放下可能超过整个可用区。 */
+  .chat-view, .guide-view { --chat-min: 0px; }
+  .file-view-wrap { --file-md-min: 0px; }
+  /* 短会话从标签下方开始。超出视口后仍由 ChatView 控制跟随与翻页。 */
+  .message-list-inner {
+    justify-content: flex-start;
+    padding-top: 24px;
+  }
+  .composer {
+    padding-block: 12px 16px;
+    gap: 8px;
+    border-top-color: transparent;
+    background: transparent;
+    isolation: isolate;
+  }
+  /* 在原边距内画整体输入框，不影响专注模式的动画测量和补全定位。 */
+  .composer::before {
+    content: "";
+    position: absolute;
+    inset: 2px 12px 6px;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--surface-container);
+    border: 1px solid transparent;
+    border-radius: var(--radius-dialog);
+    box-shadow: var(--shadow-input);
+  }
+  .focus-suppressing .composer::before { content: none; }
+  .composer-input {
+    background: var(--surface-container);
+    border-color: transparent;
+    border-radius: var(--radius-dialog);
+  }
+  .focus-composer, .guide-composer {
+    background: var(--surface-container);
+    border-radius: var(--radius-dialog);
+    border: 1px solid var(--outline-variant);
+    box-shadow: var(--shadow-input);
+  }
+  .guide-composer { padding: 8px; }
+  .composer:has(textarea:focus)::before, .guide-composer:has(textarea:focus),
+  .focus-composer:focus-within { border-color: var(--accent); }
+  .composer-actions { min-width: 0; }
+  .composer-actions .btn-primary { min-width: 60px; }
+  .ms-segmented, .ms-pill:not(.ms-pill-error) {
+    border-color: transparent;
+    border-radius: var(--radius-card);
+  }
+  .ms-seg:not(.active) { color: var(--on-surface); }
+  .ms-pill:not(.ms-pill-error):enabled:is(:hover, :focus-visible),
+  .ms-seg:not(.active):enabled:is(:hover, :focus-visible) {
+    background-color: var(--surface-container-high);
+  }
+  .ms-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .composer-input textarea, .focus-editor-host .cm-editor { font-size: var(--text-md); }
+  .ref-chip:not(.too-large), .attach-thumb {
+    background: var(--inline-bg);
+    color: var(--color-code);
+  }
+  .code-block { border-radius: var(--radius-bubble); }
+  .chip, .code-block { background: var(--color-code-bg); }
+  .chip-body.reasoning { color: var(--on-surface); }
+  .pending-card.permission { border-color: var(--primary); }
+  .pending-card.question { border-color: var(--tertiary); }
+  .pending-option.active, .pending-option-mark.on { border-color: var(--accent); }
+  .pending-option-mark.on { background: var(--accent); }
+  .pending-option:disabled { opacity: 0.5; }
+
+  /* 15px × 1.6 = 24px，与气泡 20 行的裁切公式保持同步。
+     只限正文，图片、表格、代码、图表保留原宽。 */
+  .markdown-body.md {
+    p:not(:has(img, picture)), li:not(:has(pre, table, img, .md-mermaid)) {
+      max-inline-size: 40em;
+      overflow-wrap: anywhere;
+    }
+    /* Streamdown 的块间距不会折叠。标题前只保留标题自身的 20px。 */
+    p:where(:not(:last-child)) { margin-bottom: 12px; }
+    p:has(+ :is(h1, h2, h3, h4, h5, h6)) { margin-bottom: 0; }
+    :is(h1, h2, h3, h4, h5, h6):not(:first-child) { margin-top: 20px; }
+    :is(h3, h4, h5, h6) { font-size: 17px; margin-bottom: 12px; }
+    .md-codeblock, .md-codeblock-header { border: none; }
+    .md-codeblock-header {
+      height: var(--row-list);
+      padding: 4px 8px 0 14px;
+    }
+    .md-codeblock-lang { font-size: var(--text-sm); }
+    .md-copy {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 24px;
+      color: var(--icon-fg);
+    }
+    .md-copy > svg { flex-shrink: 0; }
+    .md-copy:focus-visible { background: var(--surface-container-high); }
+    .md-copy.copied { color: var(--success-fg); }
+    .md-pre { padding: 4px 14px 12px; font-size: var(--text-mono); }
+    a { color: var(--color-link); text-decoration: underline; }
+    .md-code-inline {
+      font-size: var(--text-mono);
+      color: var(--color-code);
+      background: var(--inline-bg);
+      padding: 2px 6px;
+      border-radius: var(--radius-chip);
+    }
+    .md-codeblock, .md-pre {
+      color: var(--on-surface);
+      background: var(--color-code-bg);
+      border-radius: var(--radius-bubble);
+    }
+    .markdown-alert { border-left-color: var(--primary); }
+    .markdown-alert .markdown-alert-title { color: var(--primary); }
+    .markdown-alert-tip { border-left-color: var(--success-fg); }
+    .markdown-alert-tip .markdown-alert-title { color: var(--success-fg); }
+    .markdown-alert-warning { border-left-color: var(--tertiary); }
+    .markdown-alert-warning .markdown-alert-title { color: var(--tertiary); }
+    .markdown-alert-caution { border-left-color: var(--error); }
+    .markdown-alert-caution .markdown-alert-title { color: var(--error); }
+  }
+  .msg.user .bubble .markdown-body.md blockquote:not(.markdown-alert) {
+    border-left-color: var(--control-border);
+  }
+
+  /* 原生选区在命中上方，xterm 仍用自身选区。 */
+  :not(.terminal-view, .terminal-view *)::selection {
+    color: var(--selection-fg);
+    background-color: var(--selection-tint);
+  }
+  .file-md ::highlight(md-find), .code-view-host .cm-searchMatch {
+    color: var(--tertiary);
+    background-color: var(--tertiary-container);
+  }
+  .file-md ::highlight(md-find-active), .code-view-host .cm-searchMatch.cm-searchMatch-selected {
+    color: var(--find-active-fg);
+    background-color: var(--find-active-bg);
+  }
+  .code-view-host .cm-searchMatch * { color: inherit; }
+  .csv-cell.csv-sel { color: var(--on-surface); }
+  .csv-sel-box { border-color: var(--accent); }
+}

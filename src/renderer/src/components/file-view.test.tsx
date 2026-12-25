@@ -897,6 +897,33 @@ describe("FileView markdown 页面内搜索（design-find-in-page §2.3/§2.4）
     }
   })
 
+  it("复制控件切换图标时更新查找计数，不把阅读位置拉回首个命中", async () => {
+    fileContentsStub.set("/repo/doc.md", { content: "# Alpha" })
+    render(<FileView absolutePath="/repo/doc.md" />)
+    await screen.findAllByText("Alpha")
+    const button = document.createElement("button")
+    button.className = "md-copy"
+    button.textContent = "Alpha"
+    document.querySelector(".file-md")!.appendChild(button)
+    openFindBar("/repo/doc.md")
+    fireEvent.change(document.querySelector(".find-bar input")!, { target: { value: "Alpha" } })
+    await waitFor(() => expect(screen.getByText("1/2")).toBeTruthy())
+
+    const layer = document.querySelector(".file-view") as HTMLElement
+    const original = Range.prototype.getBoundingClientRect
+    Range.prototype.getBoundingClientRect = () => new DOMRect(0, 100, 120, 20)
+    try {
+      fireEvent.keyDown(document.querySelector(".find-bar input")!, { key: "Enter" })
+      expect(screen.getByText("2/2")).toBeTruthy()
+      layer.scrollTop = 500
+      button.replaceChildren(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
+      await waitFor(() => expect(screen.getByText("1/1")).toBeTruthy())
+      expect(layer.scrollTop).toBe(500)
+    } finally {
+      Range.prototype.getBoundingClientRect = original
+    }
+  })
+
   it("部分命中下迟渲染块仍补扫计数（MutationObserver 不因已有命中断开，2026-09-09 二轮复审 #1）", async () => {
     fileContentsStub.set("/repo/late.md", { content: "# Alpha\n\nalpha" })
     render(<FileView absolutePath="/repo/late.md" />)

@@ -2,8 +2,9 @@
  * 消息流 markdown 渲染：streamdown 解析层 + 本项目覆写组件层。
  * jsdom 无 IntersectionObserver（streamdown 块级懒渲染依赖），测试前补 stub。
  */
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { ThemeFamilyContext } from "../theme-context"
 import { Markdown } from "./markdown"
 import { defaultRemarkPlugins, type StreamdownProps } from "streamdown"
 import { relativeImageRewrite } from "./markdown-image"
@@ -64,6 +65,28 @@ describe("Markdown", () => {
     expect(screen.getByText("ts").classList.contains("md-codeblock-lang")).toBe(true)
     expect(screen.getByText("复制")).not.toBeNull()
     expect(screen.getByText("const x = 1")).not.toBeNull()
+  })
+
+  it("海洋主题复制图标保留无障碍名称，切换主题不残留隐藏查找结果", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    const code = <Markdown>{"```ts\nconst answer = 42\n```"}</Markdown>
+    const view = render(<ThemeFamilyContext value="ocean">{code}</ThemeFamilyContext>)
+    try {
+      const button = view.container.querySelector(".md-copy")!
+      expect(button.getAttribute("aria-label")).toBe("复制")
+      expect(button.textContent).toBe("")
+      expect(button.querySelector("svg")).not.toBeNull()
+      fireEvent.click(button)
+      await waitFor(() => expect(button.getAttribute("aria-label")).toBe("已复制"))
+      expect(writeText).toHaveBeenCalledWith("const answer = 42\n")
+      view.rerender(<ThemeFamilyContext value="default">{code}</ThemeFamilyContext>)
+      expect(button.textContent).toBe("已复制")
+      expect(button.querySelector("svg")).toBeNull()
+    } finally {
+      view.unmount()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("GFM 表格与任务列表", () => {

@@ -2,11 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react"
-import { AppStore } from "./store/app-store"
+import { ThemeFamilyContext } from "./theme-context"
+import { captureReading, restoreReading } from "./reading-anchor"
+import type { AppStore } from "./store/app-store"
 import { getCatalog, type Catalog, type Locale } from "./i18n"
 import { Sidebar } from "./components/sidebar"
 import { Workspace } from "./components/workspace"
@@ -32,8 +35,7 @@ export function useI18n() {
   return ctx
 }
 
-export function App() {
-  const [store] = useState(() => new AppStore())
+export function App({ store }: { store: AppStore }) {
   const [ready, setReady] = useState(false)
   const [, force] = useState(0)
 
@@ -101,19 +103,32 @@ export function App() {
     return navigator.language.startsWith("zh") ? "zh" : "en"
   }, [store.localeMode])
 
-  // 主题跟随
-  useEffect(() => {
+  // 独立更新。只切换界面主题时不触发 Mermaid 的 data-theme 观察器。
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (root.dataset.themeFamily === store.themeFamily) return
+    const view = document.querySelector<HTMLElement>(".message-list, .file-view:has(> .file-md)")
+    const atBottom = view?.classList.contains("message-list") &&
+      view.scrollHeight - view.scrollTop - view.clientHeight <= 1
+    const anchor = view && !atBottom ? captureReading(view) : undefined
+    root.dataset.themeFamily = store.themeFamily
+    if (!view) return
+    if (atBottom) view.scrollTop = view.scrollHeight
+    else restoreReading(view, anchor)
+  }, [store.themeFamily])
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const mode = store.themeMode
+    if (mode !== "auto") {
+      root.dataset.theme = mode
+      return
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)")
     const apply = () => {
-      const mode =
-        store.themeMode === "auto"
-          ? window.matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light"
-          : store.themeMode
-      document.documentElement.dataset.theme = mode
+      root.dataset.theme = mq.matches ? "dark" : "light"
     }
     apply()
-    const mq = window.matchMedia("(prefers-color-scheme: dark)")
     mq.addEventListener("change", apply)
     return () => mq.removeEventListener("change", apply)
   }, [store.themeMode])
@@ -138,7 +153,9 @@ export function App() {
             {store.settingsOpen && <SettingsDialog />}
           </div>
         ) : (
-          <Shell />
+          <ThemeFamilyContext value={store.themeFamily}>
+            <Shell />
+          </ThemeFamilyContext>
         )}
       </I18nContext.Provider>
     </StoreContext.Provider>

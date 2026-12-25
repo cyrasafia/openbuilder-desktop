@@ -76,8 +76,11 @@ export function MermaidDiagram({ source, langLabel, fallback }: {
           if (cancelled) return null
           // securityLevel "strict"（默认）：mermaid 内置 DOMPurify 清洗 SVG；
           // startOnLoad false：只走手动 render，不做 DOM 扫描自动渲染
-          mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme })
-          return enqueueRender(() => mermaid.render(`md-mermaid-${++renderSeq}`, source))
+          // initialize 修改全局配置，必须与本图渲染同队列，避免快速切换明暗时串色。
+          return enqueueRender(() => {
+            mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme })
+            return mermaid.render(`md-mermaid-${++renderSeq}`, source)
+          })
         })
         .then((res) => {
           if (cancelled || !res) return
