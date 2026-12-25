@@ -55,6 +55,16 @@ openbuilder-desktop 与移动端 openbuilder 共享品牌基因（绿色种子�
 
 ## 配色
 
+### 界面主题与外观模式
+
+设置 → 外观分别保存界面主题和外观模式。新安装使用默认主题并跟随系统。
+旧配置保留 `theme.mode`。缺少 `theme.family` 时使用默认主题。
+
+下文的绿色色板、强调面和排版尺寸描述默认主题。海洋主题的例外见
+[海洋主题设计规范](docs/design/design-ocean-theme.md)。晨雾 V7 与暮色 V3
+共用排版。两套主题的令牌都定义在 `tokens.css`。海洋组件覆盖放在
+`ocean.css`，限定根属性 `data-theme-family="ocean"`。终端内容始终独立。
+
 ### 令牌构成与载体
 
 - 三组令牌：
@@ -63,7 +73,7 @@ openbuilder-desktop 与移动端 openbuilder 共享品牌基因（绿色种子�
   - `status` —— 状态五色（运行 running / 错误 error / 空闲 pending / 待输入 waiting / **未读 unread**），亮暗两套（2026-10-09 修订单套→两套；2026-10-11 增未读，见使用规范）
 - colorScheme/appColors 取值逐值沿用 openbuilder v2（`status` 亮色档为桌面端自定，见使用规范），定义收敛到 `tokens.css` 单文件
 - 实现载体：`:root[data-theme=…]` 两套 CSS 自定义属性（移动端为 Flutter `ColorScheme.fromSeed()` + `ThemeExtension`）；跟随系统（`prefers-color-scheme`）+ 手动切换
-- 深色为默认主题（开发者工具惯例，且主力环境 GNOME 多为深色）
+- 未解析明暗前 CSS 以深色兜底。首次渲染时按用户偏好解析实际明暗
 
 ### 桌面端偏离（2026-08-27 六项修订，未注明处 dark/light 分别处理）
 
