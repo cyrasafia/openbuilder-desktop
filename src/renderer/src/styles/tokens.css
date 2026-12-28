@@ -358,3 +358,128 @@ input[type="checkbox"]:focus-visible {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* 海洋（design-ocean-theme §5）。data-theme 仍只表示实际明暗。
+   文字、状态点和必要边界分开取值，避免将图标色直接用于小字。 */
+:root[data-theme-family="ocean"][data-theme="light"] {
+  --surface: #fafafa;
+  --surface-container-low: #f2f2f3;
+  --surface-container: #fff;
+  --surface-container-high: #e9e9eb;
+  --surface-container-highest: #dfe2e7;
+  --on-surface: #1d1d1f;
+  --on-surface-variant: #60646c;
+  --icon-fg: #636366;
+  --outline-variant: #dfe2e7;
+  --control-border: #747a84;
+  --accent: #007aff;
+  --primary-container: #e4f1ff;
+  --primary: #155fb7;
+  --danger-bg: #b91c1c;
+  --color-user-bubble: #e4f1ff;
+  --inline-bg: #f1f6fc;
+  --color-code-bg: #f2f2f3;
+  --success-bg: #e5f6ec;
+  --success-fg: #166534;
+  --tertiary-container: #fff3d6;
+  --tertiary: #805100;
+  --error-container: #fdebed;
+  --error: #a51d30;
+  --status-running: #15803d;
+  --status-error: #b91c1c;
+  --status-waiting: #a77906;
+  --status-unread: #0969da;
+  --status-pending: #79818c;
+  --syntax-function: #663c9c;
+  --syntax-type: #854217;
+  --selection-tint: #cfe5ff;
+  --selection-fg: #1d1d1f;
+  --find-active-bg: #0069dc;
+  --find-active-fg: #fff;
+  --row-hover: rgb(29 29 31 / 4%);
+  --modal-mask: rgb(0 0 0 / 24%);
+}
+
+:root[data-theme-family="ocean"][data-theme="dark"] {
+  --surface: #202226;
+  --surface-container-low: #27292e;
+  --surface-container: #2d3036;
+  --surface-container-high: #35383e;
+  --surface-container-highest: #41454d;
+  --on-surface: #d5d9e0;
+  --on-surface-variant: #a6adb8;
+  --icon-fg: #a6adb8;
+  --outline-variant: #3c4048;
+  --control-border: #9098a5;
+  --accent: #58aaff;
+  --primary-container: #233c56;
+  --primary: #96c4f1;
+  --danger-bg: #af2937;
+  --color-user-bubble: #253d56;
+  --inline-bg: #26313d;
+  --color-code-bg: #292c31;
+  --success-bg: #19392d;
+  --success-fg: #91ddb1;
+  --tertiary-container: #43351f;
+  --tertiary: #ffd480;
+  --error-container: #452830;
+  --error: #ffabb4;
+  --status-running: #1dae4e;
+  --status-error: #f05e64;
+  --status-waiting: #fbbf24;
+  --status-unread: #58a6ff;
+  --status-pending: #858e9a;
+  --syntax-function: #d6b4ff;
+  --syntax-type: #ffd480;
+  --selection-tint: #30557c;
+  --selection-fg: #f3f7ff;
+  --find-active-bg: #96c4f1;
+  --find-active-fg: #202226;
+  --row-hover: rgb(255 255 255 / 4%);
+  --modal-mask: rgb(0 0 0 / 44%);
+}
+
+:root[data-theme-family="ocean"][data-theme] {
+  --text-chat: 15px;
+  --radius-dialog: 16px;
+  --shadow-input: 0 2px 10px rgb(0 0 0 / 5%);
+  --shadow-menu: 0 4px 14px rgb(0 0 0 / 8%);
+  --shadow-dialog: 0 8px 28px rgb(0 0 0 / 12%);
+  --surface-container-lowest: var(--surface);
+  --outline: var(--on-surface-variant);
+  --inverse-surface: var(--on-surface);
+  --on-inverse-surface: var(--surface);
+  --emphasis-bg: #0069dc;
+  --emphasis-fg: #fff;
+  --on-primary: var(--surface);
+  --on-primary-container: var(--primary);
+  --secondary: var(--on-surface-variant);
+  --secondary-container: var(--surface-container-high);
+  --on-secondary-container: var(--on-surface);
+  --on-tertiary-container: var(--tertiary);
+  --on-error: var(--surface);
+  --on-error-container: var(--error);
+  --color-code: var(--primary);
+  --color-link: var(--primary);
+  --color-border: var(--outline-variant);
+  --color-quote-bar: var(--control-border);
+  --color-user-outline: var(--on-surface-variant);
+  --color-user-text: var(--on-surface);
+  --color-user-code: var(--color-code);
+  --color-user-code-bg: var(--color-code-bg);
+  --color-user-link: var(--color-link);
+  --syntax-comment: var(--on-surface-variant);
+  --syntax-keyword: var(--error);
+  --syntax-tag: var(--syntax-keyword);
+  --syntax-string: var(--success-fg);
+  --syntax-string-2: var(--syntax-string);
+  --syntax-number: var(--primary);
+  --syntax-link: var(--color-link);
+  --syntax-variable: var(--on-surface);
+  --syntax-operator: var(--on-surface);
+  --syntax-punctuation: var(--on-surface);
+  --diff-add-bg: var(--success-bg);
+  --diff-add-fg: var(--success-fg);
+  --diff-del-bg: var(--error-container);
+  --diff-del-fg: var(--error);
+}

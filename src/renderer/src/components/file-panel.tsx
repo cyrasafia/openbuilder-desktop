@@ -7,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react"
 import { createPortal } from "react-dom"
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react"
+import { ChevronDown, ChevronRight, File, Folder, RefreshCw } from "lucide-react"
 import { useI18n, useStore } from "../app"
 import type { FileNode } from "@shared/api-types"
 import { PanelResizeHandle } from "./panel-resize"
@@ -256,6 +256,7 @@ function FileRow({
           ) : (
             <ChevronRight className="chevron" size={12} aria-hidden />
           )}
+          {store.themeFamily === "ocean" && <Folder className="file-icon" size={16} aria-hidden />}
           <span className="tree-label">{node.name}</span>
         </div>
         {expanded && children.length > 0 && (
@@ -304,6 +305,7 @@ function FileRow({
       }}
       onDragEnd={() => setDraggingFileRef(null)}
     >
+      {store.themeFamily === "ocean" && <File className="file-icon" size={16} aria-hidden />}
       <span className="tree-label">{node.name}</span>
     </div>
   )

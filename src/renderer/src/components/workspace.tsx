@@ -87,6 +87,7 @@ import { FindBar, useFindRequester } from "./find-bar"
 import { DiffView } from "./diff-view"
 import { PdfFrameView } from "./pdf-frame-view"
 import { OpenWithDialog } from "./open-with-dialog"
+import { captureReading, restoreReading } from "../reading-anchor"
 import { parseDiffTabKey, type AppStore, type TabEntity } from "../store/app-store"
 import { closeTabInteractive } from "./tab-actions"
 import { ConfirmDialog } from "./confirm-dialog"
@@ -1928,11 +1929,14 @@ function ChatView({ sessionID }: { sessionID: string }) {
   //（切回贴底是正确默认），否则存最后捕获值。cleanup 必随卸载执行，捕获在
   // ref（不依赖 cleanup 闭包新鲜度）。闸门：Tab 仍在 = 切走保存；Tab 已关
   //（关闭/删除/收敛——条目已随 closeTab 清除）则不写，防复活已清条目
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const view = scrollRef.current
     return () => {
       if (!store.tabs.some((t) => t.key === `chat:${sessionID}`)) return
       if (pinnedToBottom.current) store.setChatScroll(sessionID, null)
-      else if (scrollCapture.current) store.setChatScroll(sessionID, scrollCapture.current)
+      else if (scrollCapture.current && view) {
+        store.setChatScroll(sessionID, { ...scrollCapture.current, anchor: captureReading(view) })
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionID])
@@ -2072,6 +2076,7 @@ function ChatView({ sessionID }: { sessionID: string }) {
         scrollRestore.current = null
         if (headIdOf(visibleEntries) === pending.headId) {
           el.scrollTop = Math.min(pending.top, el.scrollHeight - el.clientHeight)
+          restoreReading(el, pending.anchor)
         } else {
           pinnedToBottom.current = true
         }
@@ -4396,7 +4401,7 @@ export interface MdFindRange {
   start: number
 }
 
-/** 扫描 root 内全部命中（导出供测试）。跳过 script/style（防御性）。 */
+/** 扫描 root 内全部命中（导出供测试）。跳过 script/style（防御性）与复制按钮文案（UI 控件不参与内容查找）。 */
 export function scanFindMatches(root: ParentNode, query: string): MdFindRange[] {
   if (!query) return []
   const needle = query.toLowerCase()
@@ -4404,7 +4409,9 @@ export function scanFindMatches(root: ParentNode, query: string): MdFindRange[] 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement
-      if (parent && (parent.tagName === "SCRIPT" || parent.tagName === "STYLE")) return NodeFilter.FILTER_REJECT
+      if (!parent) return NodeFilter.FILTER_ACCEPT
+      if (parent.tagName === "SCRIPT" || parent.tagName === "STYLE") return NodeFilter.FILTER_REJECT
+      if (parent.closest(".md-copy")) return NodeFilter.FILTER_REJECT
       return NodeFilter.FILTER_ACCEPT
     },
   })
@@ -4510,10 +4517,18 @@ function useMdFind(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanKey])
 
+  // 主动跳转和正文重扫都要定位，即使序号没变。仅切换复制控件时只更新高亮。
+  const selectMatch = useCallback((next: number, locate: boolean) => {
+    activeRef.current = next
+    prevCleanupRef.current?.()
+    prevCleanupRef.current = applyFindHighlights(matchesRef.current, next)
+    setActive(next)
+    const match = matchesRef.current[next]
+    if (locate && match) scrollMatchIntoView(match.range, scrollerRef.current)
+  }, [scrollerRef])
+
   // 扫描 + 高亮：query / scanKey 变化即重扫（防抖 150ms）；关闭/清空即清。
-  // 防抖后统一以「clamp 后 active」重设高亮（消除旧 active 闭包错位——
-  // 防抖窗口内 Enter 跳转后扫描落地，clamp 不动时 [active] effect 不重跑，
-  // 深色高亮会停在旧序号）。**streamdown 首帧可能未完成**（内部延迟渲染，
+  // streamdown 首帧可能未完成（内部延迟渲染，
   // 同 TOC 扫描的 MutationObserver 先例）：+150ms 扫描后观察 DOM 变更补扫
   // ——不因「已有命中」跳过/断开（部分命中同样可能少计：迟渲染块内还有
   // 命中，review 二轮 #4 原稿只覆盖零命中，2026-09-09 二轮复审 #1 修订）。
@@ -4527,29 +4542,29 @@ function useMdFind(
     }
     let mo: MutationObserver | null = null
     let scheduled = false
-    const scan = (): void => {
+    let contentChanged = false
+    const scan = (locate = true): void => {
       matchesRef.current = scanFindMatches(root, query)
       setMatchCount(matchesRef.current.length)
       // clamp + 高亮重设在 effect 体内完成（updater 保持纯；review 三轮 #4）
       const next = Math.min(activeRef.current, Math.max(0, matchesRef.current.length - 1))
-      activeRef.current = next
-      prevCleanupRef.current?.()
-      prevCleanupRef.current = applyFindHighlights(matchesRef.current, next)
-      setActive(next)
-      // 初扫/重扫落地时 next 多为 0：setActive(0) 同值 bail-out 不触发
-      // [active] effect——首匹配滚动定位须在扫描体内自带（§2.3 当前匹配
-      // 定位），否则首匹配在视口外时视口不动、Enter 直跳匹配 2
-      const m = matchesRef.current[next]
-      if (m) scrollMatchIntoView(m.range, scrollerRef.current)
+      selectMatch(next, locate)
     }
     const handle = setTimeout(() => {
       scan()
-      mo = new MutationObserver(() => {
+      mo = new MutationObserver((changes) => {
+        // 复制按钮文案不参与内容查找（scanFindMatches 已排除 .md-copy），其变更直接忽略。
+        const copyOnly = changes.every(({ target }) =>
+          target instanceof Element && target.closest(".md-copy"),
+        )
+        if (copyOnly) return
+        contentChanged = true
         if (scheduled) return
         scheduled = true
         queueMicrotask(() => {
           scheduled = false
-          scan()
+          scan(contentChanged)
+          contentChanged = false
         })
       })
       mo.observe(root, { childList: true, subtree: true })
@@ -4559,17 +4574,7 @@ function useMdFind(
       mo?.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, query, scanKey])
-
-  // active 变化：重设高亮（当前匹配深色）+ 滚动定位
-  useEffect(() => {
-    if (!open || query.length === 0) return
-    prevCleanupRef.current?.()
-    prevCleanupRef.current = applyFindHighlights(matchesRef.current, active)
-    const m = matchesRef.current[active]
-    if (m) scrollMatchIntoView(m.range, scrollerRef.current)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active])
+  }, [open, query, scanKey, selectMatch])
 
   // 卸载清理高亮（React 不托管 CSS.highlights）
   useEffect(() => {
@@ -4584,9 +4589,8 @@ function useMdFind(
     if (total === 0) return
     // 事件体内经镜像计算（updater 保持纯；review 三轮 #4）
     const next = (activeRef.current + dir + total) % total
-    activeRef.current = next
-    setActive(next)
-  }, [])
+    selectMatch(next, true)
+  }, [selectMatch])
 
   const openFind = useCallback(() => {
     setOpen(true)
@@ -5074,6 +5078,18 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
   }, [revealLine, cached])
   const fileScrollRef = useRef<HTMLDivElement>(null)
   const pendingScroll = useRef(savedView && savedView.top > 0 ? savedView.top : null)
+  const savedAnchor = useRef(savedView?.anchor)
+  useLayoutEffect(() => {
+    if (!isMarkdown || mode !== "preview" || showLoading) return
+    const view = fileScrollRef.current
+    return () => {
+      if (!view?.scrollTop || !store.tabs?.some(t => t.key === `file:${absolutePath}`)) return
+      const position = store.fileViewStateFor(absolutePath)
+      if (position?.mode === "preview" && position.top > 0) {
+        store.setFileViewState(absolutePath, { ...position, anchor: captureReading(view) })
+      }
+    }
+  }, [absolutePath, isMarkdown, mode, showLoading, store])
   // 「打开方式」弹窗目标路径（design-file-view-actions §2.2）：linux 平台经操作条
   // 入口打开应用内自建选择器；null = 关闭。win32/darwin 点击即走系统对话框不开弹窗
   const [openWith, setOpenWith] = useState<string | null>(null)
@@ -5243,7 +5259,10 @@ export function FileView({ absolutePath, revealLine }: { absolutePath: string; r
     if (!cached || cached.error || showLoading) return
     if (mode === "preview") {
       const el = fileScrollRef.current
-      if (el) el.scrollTop = pendingScroll.current
+      if (el) {
+        el.scrollTop = pendingScroll.current
+        restoreReading(el, savedAnchor.current)
+      }
     }
     pendingScroll.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps

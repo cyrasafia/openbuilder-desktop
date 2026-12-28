@@ -26,7 +26,8 @@ export interface StoreShape {
     leftCollapsed: boolean
     rightCollapsed: boolean
   }
-  /** 主题：auto | dark | light */
+  "theme.family": "default" | "ocean"
+  /** 外观模式：auto | dark | light */
   "theme.mode": "auto" | "dark" | "light"
   /** 语言：auto | zh | en */
   "locale.mode": "auto" | "zh" | "en"

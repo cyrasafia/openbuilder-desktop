@@ -7,8 +7,9 @@
  * reasoning 同走 markdown；GFM alert（[!NOTE] 等）在 blockquote 覆写层支持；
  * mermaid 图在 pre 覆写层分发（§2.7）。
  */
-import { cloneElement, isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react"
-import { Info, Lightbulb, MessageSquareWarning, OctagonX, TriangleAlert, type LucideIcon } from "lucide-react"
+import { cloneElement, isValidElement, useContext, useMemo, useState, type ReactElement, type ReactNode } from "react"
+import { ThemeFamilyContext } from "../theme-context"
+import { Check, Copy, Info, Lightbulb, MessageSquareWarning, OctagonX, TriangleAlert, type LucideIcon } from "lucide-react"
 import {
   Streamdown,
   defaultRehypePlugins,
@@ -105,9 +106,14 @@ function extractText(node: ReactNode): string {
 function CopyButton({ getText }: { getText: () => string }) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
+  const ocean = useContext(ThemeFamilyContext) === "ocean"
+  const label = copied ? t.copied : t.copy
+  const Icon = copied ? Check : Copy
   return (
     <button
-      className="md-copy"
+      className={copied ? "md-copy copied" : "md-copy"}
+      aria-label={ocean ? label : undefined}
+      title={ocean ? label : undefined}
       tabIndex={-1}
       onClick={() => {
         void navigator.clipboard
@@ -119,7 +125,8 @@ function CopyButton({ getText }: { getText: () => string }) {
           .catch(() => {})
       }}
     >
-      {copied ? t.copied : t.copy}
+      {/* 页内查找遍历文本节点，图标态不保留隐藏的复制文案。 */}
+      {ocean ? <Icon size={14} aria-hidden /> : label}
     </button>
   )
 }

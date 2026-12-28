@@ -99,7 +99,8 @@ import {
   normalizeProjectId,
   type ProjectIdentityIndex,
 } from "@shared/project-entries"
-import type { BrowserViewState, ConnectionProfile, ManagedNotice } from "@shared/ipc"
+import type { ReadingAnchor } from "../reading-anchor"
+import type { BrowserViewState, ConnectionProfile, ManagedNotice, StoreShape } from "@shared/ipc"
 import "@shared/ipc-global"
 import { belowMinServerVersion, MIN_SERVER_VERSION_V2 } from "@shared/semver"
 import { MAX_FILEREF_BYTES, type Attachment } from "@shared/attachment-pipeline"
@@ -362,6 +363,9 @@ export function fileRefToFilePart(ref: FileRef): FilePartInput {
   }
 }
 
+type FilePosition = { mode: "preview" | "source"; top: number; anchor?: ReadingAnchor }
+type ChatPosition = { top: number; headId: string | null; anchor?: ReadingAnchor }
+
 export interface TabEntity {
   kind: TabKind
   /** chat: sessionID; file: absolute path; diff: `diff\0{directory}` */
@@ -459,7 +463,9 @@ export class AppStore {
   private restoringTabs = false
   /** 会话层序列化去重缓存（无变化不落盘；teardown 修剪后置空强制下次写入） */
   private lastSessionSnapshot = ""
-  themeMode: "auto" | "dark" | "light" = "auto"
+  themeMode: StoreShape["theme.mode"] = "auto"
+  themeFamily: StoreShape["theme.family"] = "default"
+  themeSaveFailed = { mode: false, family: false }
   localeMode: "auto" | "zh" | "en" = "auto"
   /** 消息流思考（reasoning）显隐——默认隐藏，切换即时生效（数据仍在 store，只是不渲染） */
   showThinking = false
@@ -836,12 +842,12 @@ export class AppStore {
    * 文件视图状态（design-tab-state-memory §2.2）：绝对路径 → {模式, 当前模式滚动偏移}。
    * 模式与偏移成对（非激活模式偏移不保留）；写入不 emit（滚动高频）
    */
-  private fileViewStates = new Map<string, { mode: "preview" | "source"; top: number }>()
+  private fileViewStates = new Map<string, FilePosition>()
   /**
    * 消息流滚动位置（design-tab-state-memory §2.3）：sessionID → {scrollTop, 头部消息 id}。
    * 贴底 = 无条目（切回贴底是默认）；写入不 emit（滚动高频）
    */
-  private chatScrollTops = new Map<string, { top: number; headId: string | null }>()
+  private chatScrollTops = new Map<string, ChatPosition>()
   /**
    * 专注态记忆（design-focus-mode §3.2b，2026-10-18 交互改版）：编辑面键 →
    * 在专注模式（chat = sessionID、引导页 = 作用域目录）。切 Tab/切作用域再回
@@ -936,7 +942,6 @@ export class AppStore {
     // 最近访问（design-browser-tab §1.5）：逐切片校验（同 tabs.session 口径）——
     // 坏切片/坏条目丢弃，URL 过滤非串、截断 5，等效无记录
     this.browserRecents = sanitizeBrowserRecents(await window.desktop.storeGet("browser.recents"))
-    this.themeMode = (await window.desktop.storeGet("theme.mode")) ?? "auto"
     this.localeMode = (await window.desktop.storeGet("locale.mode")) ?? "auto"
     this.defaults = (await window.desktop.storeGet("model.defaults")) ?? {}
     // 模型开关（design-model-list）：坏切片/坏键丢弃等效无记录（逐切片校验口径）
@@ -8435,22 +8440,22 @@ export class AppStore {
   }
 
   /** 文件视图状态读（挂载初始化取模式 + 待恢复偏移） */
-  fileViewStateFor(path: string): { mode: "preview" | "source"; top: number } | null {
+  fileViewStateFor(path: string): FilePosition | null {
     return this.fileViewStates.get(path) ?? null
   }
 
   /** 文件视图状态写：模式与当前模式偏移成对。不 emit（滚动高频，见字段注释） */
-  setFileViewState(path: string, state: { mode: "preview" | "source"; top: number }) {
+  setFileViewState(path: string, state: FilePosition) {
     this.fileViewStates.set(path, state)
   }
 
   /** 消息流滚动位置读（无条目 = 贴底默认） */
-  chatScrollFor(sessionID: string): { top: number; headId: string | null } | null {
+  chatScrollFor(sessionID: string): ChatPosition | null {
     return this.chatScrollTops.get(sessionID) ?? null
   }
 
   /** 消息流滚动位置写：null = 删条目（贴底）。不 emit（滚动高频，见字段注释） */
-  setChatScroll(sessionID: string, value: { top: number; headId: string | null } | null) {
+  setChatScroll(sessionID: string, value: ChatPosition | null) {
     if (value) this.chatScrollTops.set(sessionID, value)
     else this.chatScrollTops.delete(sessionID)
   }
@@ -9075,10 +9080,37 @@ export class AppStore {
     this.emit()
   }
 
-  async setThemeMode(mode: "auto" | "dark" | "light") {
+  // 首次渲染前读取。与连接初始化解耦，坏值只影响本项，不回写旧配置。
+  async loadTheme() {
+    const mode = await window.desktop.storeGet("theme.mode").catch(() => null)
+    const family = await window.desktop.storeGet("theme.family").catch(() => null)
+    this.themeMode = mode === "light" || mode === "dark" ? mode : "auto"
+    this.themeFamily = family === "ocean" ? family : "default"
+  }
+
+  setThemeMode(mode: StoreShape["theme.mode"]) {
     this.themeMode = mode
-    await window.desktop.storeSet("theme.mode", mode)
+    return this.saveTheme("mode", window.desktop.storeSet("theme.mode", mode))
+  }
+
+  setThemeFamily(family: StoreShape["theme.family"]) {
+    this.themeFamily = family
+    return this.saveTheme("family", window.desktop.storeSet("theme.family", family))
+  }
+
+  // main 串行写盘。失败仍保留本次选择，只提示对应项最近一次写入的结果。
+  private themeWrites = { mode: 0, family: 0 }
+  private async saveTheme(key: "mode" | "family", write: Promise<void>) {
+    const revision = ++this.themeWrites[key]
+    this.themeSaveFailed[key] = false
     this.emit()
+    try {
+      await write
+    } catch {
+      if (revision !== this.themeWrites[key]) return
+      this.themeSaveFailed[key] = true
+      this.emit()
+    }
   }
 
   async setLocaleMode(mode: "auto" | "zh" | "en") {

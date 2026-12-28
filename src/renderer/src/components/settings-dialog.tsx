@@ -1231,6 +1231,16 @@ function AppearanceSettings() {
       <label className="form-label">
         {t.theme}
         <select
+          value={store.themeFamily}
+          onChange={(e) => void store.setThemeFamily(e.target.value === "ocean" ? "ocean" : "default")}
+        >
+          <option value="default">{t.themeDefault}</option>
+          <option value="ocean">{t.themeOcean}</option>
+        </select>
+      </label>
+      <label className="form-label">
+        {t.themeMode}
+        <select
           value={store.themeMode}
           onChange={(e) => void store.setThemeMode(e.target.value as "auto" | "dark" | "light")}
         >
@@ -1239,6 +1249,9 @@ function AppearanceSettings() {
           <option value="light">{t.themeLight}</option>
         </select>
       </label>
+      {(store.themeSaveFailed.mode || store.themeSaveFailed.family) && (
+        <div className="form-error" role="alert">{t.themeSaveError}</div>
+      )}
       <label className="form-label">
         {t.language}
         <select

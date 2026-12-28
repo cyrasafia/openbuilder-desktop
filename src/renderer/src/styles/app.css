@@ -1297,30 +1297,30 @@
  * 仅 light 接入：dark 下气泡内代码块本就可读（全局 #1a2027 底 + 浅字 10.4:1、
  * 标签 5.2:1），换 #28513a 反令标签降至 2.9:1、行内代码降至 2.4:1，不回归。
  * mermaid 容器（.md-mermaid）不换：svg 自带 light 主题深色文字，须保留浅底 */
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-codeblock {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-codeblock {
   background: var(--color-user-code-bg);
   border-color: var(--color-user-outline);
 }
 
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-codeblock-header {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-codeblock-header {
   border-bottom-color: var(--color-user-outline);
 }
 
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-codeblock-lang,
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-copy {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-codeblock-lang,
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-copy {
   color: var(--color-user-outline);
 }
 
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-copy:hover {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-copy:hover {
   color: var(--color-user-text);
   background: color-mix(in srgb, var(--color-user-text) 12%, transparent);
 }
 
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-codeblock-code {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-codeblock-code {
   color: var(--color-user-text);
 }
 
-:root[data-theme="light"] .msg.user .bubble .markdown-body.md .md-code-inline {
+:root[data-theme="light"]:where(:not([data-theme-family="ocean"])) .msg.user .bubble .markdown-body.md .md-code-inline {
   background: var(--color-user-code-bg);
   color: var(--color-user-code);
 }
