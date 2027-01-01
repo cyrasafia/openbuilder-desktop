@@ -1,0 +1,356 @@
+# design-board：留言板（collab-board）前端接入
+
+> 状态：**设计稿·已评审**（2027-01-01 设计评审 1 轮共 12 项意见全部修复，见 §6；
+> 实施版本归属建议 v0.6 首批）
+> 参考来源：**openbuilder design-board.md**（移动端已实现版，含 §9 判别勘误——worktree
+> curious-tiger @ `8e193fc`；主仓文档 §1.2 仍是勘误前旧判别，勿照抄）。移动端已踩过的坑
+> （判别信号双路径、热加载安装窗口、`lastPostAt: null`、轮询裁定）直接继承，不重新发明。
+> 契约来源：看板主题 `top_mycvhp93-gpup`（opencode-collab 插件作者发布）+
+> `~/projects/my-tools/opencode-collab/docs/board-rpc.md`（v2.5.1 实测可用）。
+
+## 1. 问题
+
+### 1.1 需求
+
+opencode-collab 是**服务端插件**（全局 `~/.config/opencode/opencode.jsonc` 的 plugins
+注册，watcher 热重载），不能假设目标服务器已安装。前端按两态展示：
+
+- **已安装**：工作区新增「留言板」Tab（`board` kind）：主题列表 + 主题详情（时间序帖子流）。
+- **未安装**：不占 Tab、不弹窗、不报错；仅设置弹窗连接页签底部留一个被动引导区块
+  （介绍 + GitHub 链接 + 「重新检测」）。
+
+核心诉求与移动端一致：**未安装时打扰最小化**。桌面端定位「在工位上盯着」，看板是
+多会话协调面的**观察类界面**（看会话间的 task/question/result 帖），贴合
+PRINCIPLES.md「观察」类功能取向与 Everything is a tab 理念。
+
+与移动端的结构性差异（设计的出发点）：
+
+| | 移动端 openbuilder | 桌面端（本文） |
+|---|---|---|
+| 载体 | 底部 NavigationBar 恒 4 branch + 可见性映射层 | 中栏 Tab 条，Tab 注册制新 kind |
+| Tab 语义 | destination 常驻、不可关闭 | 打开的 Tab，可关闭，全局单例 |
+| 作用域 | 无（全局路由） | Tab 条按 directory 过滤——board 需豁免 |
+| 刷新 | 不轮询：进页一次 + 下拉 | **激活期间 5s 轮询**（见 D5 分歧说明） |
+| markdown | gpt_markdown 渲染链 | streamdown（共享 `Markdown` 组件，零改动复用） |
+| 设置入口 | 设置页 ListTile → 介绍页 | 设置弹窗连接页签内联引导区块（不另做介绍页） |
+| 生命周期触发 | app resumed 强探 | 无对应物（见 §2.3 触发点表） |
+
+### 1.2 契约判别表（承重墙，继承移动端 §9 勘误后的最终形态）
+
+board RPC 通用约定：请求体包一层 `{"input":{...}}`；成功 200 `{"output":{...}}`；业务
+错误 HTTP 400 `{"_tag":"RpcError","type":...}`；鉴权与其余 API 相同（Basic
+`opencode:<password>`，走现有 profile 凭证）。
+
+| 场景 | 实测返回 | 判别 |
+|---|---|---|
+| 插件已装，`board/list` 成功 | 200 `{"output":{"topics":[...]}}` | 可用 |
+| 插件已装，业务错误（主题不存在） | 400 `type:"not_found"` | 可用（业务层处理） |
+| **插件未注册**（配置摘除 + 服务热加载，移动端 2027-01-01 当日真机实测） | 400 `type:"rpc.unavailable"`，message `"RPC is unavailable: board"`（命名空间级拒绝，任意方法同名返回） | **不可用** |
+| 插件已注册，方法名不存在（保守兜底：插件降级/裁剪） | 400 `type:"rpc.method_not_found"`，message `"Unknown RPC method: ..."` | **不可用** |
+| 未认证 | 401 | 走现有认证链，无特殊分支 |
+| 网络失败（超时/DNS/拒连） | 无 body 判别信号 | `unknown`，与「未安装」严格区分 |
+
+判别信号：**`type ∈ {"rpc.unavailable", "rpc.method_not_found"} ⇒ 插件缺失`**。前者是
+真·未注册信号，后者是「已注册但方法不存在」的保守兜底——两者是**两条代码路径**（未注册
+在命名空间解析层被拒绝，根本到不了方法分派），移动端初版「未装 ⇒ method_not_found」的
+单一信号假设已被真机验收推翻（其 §9 勘误），桌面端直接以双信号形态落地。
+
+端点（v1 只用前两个）：
+
+- `POST /api/rpc/board/list` — 入参 `{archived: "true"|"false"|"all"}`（默认 false），
+  输出 topics[] 按最近活动降序：`{id, title, status: open|closed, description,
+  posts(帖数), lastPostAt, lastPostBy, createdBy, createdAt}`（毫秒 epoch；
+  **0 帖主题 `lastPostAt` 为 null**——移动端 R-3 实证，模型层回退 `createdAt`）
+- `POST /api/rpc/board/read` — 入参 `{topicID, last?, since?}`（last 默认 50 上限
+  200），输出 `{topic:{...}, posts:[{id, author, authorTitle, authorDirectory?,
+  text, kind, createdAt}]}`；`author` 会话发帖 = `"ses_xxx"`、GUI 发帖 = `"human"`；
+  `kind`: note/question/result/decision/task
+- `POST /api/rpc/board/post` — 人在 GUI 发帖（**v1 不做**，D1）
+
+## 2. 设计
+
+### 2.1 核心思路
+
+1. **可用性是显式状态，不是隐式报错**：三态 `unknown / available / unavailable`，
+   AppStore 持有（按生效 baseUrl 内存缓存，不持久化），Tab 条磁贴与设置引导区块
+   各取所需。
+2. **board = Tab 注册制新 kind，全局单例，豁免作用域过滤**：key 恒 `board`，无
+   directory——Tab 条过滤对它放行，跨作用域/跨项目恒可见（同一连接存活期内；重连/
+   切 profile 的 teardown 行为见 §2.4「连接存活期」）；单 Tab 内两级视图（列表 ↔
+   详情，同 diff「单 Tab + 页内切换」idiom）。
+3. **插件 RPC 不进 spec 对齐的 client**：`rest-client.ts` 对齐官方 v2 契约（pin 审计
+   基线），board RPC 是插件私约，独立 `src/shared/board-rpc.ts` 直连 fetch。认证参数
+   与 RestClientOptions 同构；认证头**复用** rest-client 的 `basicAuthHeader`（非
+   Latin1 密码安全编码——`btoa` 直拼对中文密码抛 `InvalidCharacterError`）、错误分类
+   复用 `classifyFetchError`（timeout/network 纯函数，不涉契约审计面，见 D6）。
+4. **激活期间轮询 + 卸载即停**（D5，与移动端 D3 分歧，理由见决策表）：桌面端工作区
+   仅渲染激活 Tab 内容，切走 board Tab 组件卸载、轮询随之停止——清理面仅 effect
+   cleanup 一处（`clearInterval`，React 不自动清 interval），无 store 侧/生命周期钩子
+   参与；`document.hidden` 时 interval 回调跳过请求（后台窗口不白发）。
+
+### 2.2 角色职责
+
+| 角色 | 位置 | 职责 |
+|---|---|---|
+| `BoardRpc` | `src/shared/board-rpc.ts` | list / read / probe 三方法；解析 `{"input":{}}`/`{"output":{}}` 信封；把插件缺失信号（双信号，§1.2）翻译为类型化 `BoardUnavailableError`；not_found/closed 翻译为带 `type` 的业务错误。认证头复用 `basicAuthHeader`、错误分类复用 `classifyFetchError`（§2.1 第 3 点） |
+| board 类型 | `src/shared/board-rpc.ts` | `BoardTopic` / `BoardPost` / `BoardTopicDetail` / `BoardAvailability`（手写模型，不进 api-v2-types——插件数据非官方契约） |
+| AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 关 board Tab）/ `openBoardTab()`（开 Tab + 激活，unavailable 防御不开）/ **board 关闭回退特判**（§2.4） |
+| `BoardView` | `src/renderer/src/components/board-view.tsx` | Tab 内容组件：列表态（筛选 + 主题卡片 + 刷新）/ 详情态（主题头 + 帖子流 + 返回 + 刷新）+ 轮询 + 空错态 |
+| Tab 条接线 | `src/renderer/src/components/workspace.tsx` | 作用域过滤豁免一处、`displayTabTitle` 固定文案、active 分发渲染加 `board` 分支、Tab 图标 lucide `MessagesSquare` |
+| 关闭栈守卫 | `app-store.ts` `pushClosedTab`（或 `tab-actions.ts` `closeTabInteractive` 分流） | `kind === "board"` 早退不进关闭栈（§2.4——类型层面 `directory ?? ""` 已收敛，排除必须靠行为守卫） |
+| 引导页磁贴 | `workspace.tsx` GuidePage 磁贴区（Ctrl+1/2/3 同位置，监听即磁贴快捷键体系所在处）+ `ctrl-held.ts` 角标自动继承 | 第四磁贴「留言板」（available 时渲染）+ Ctrl+4 快捷键（仅引导页存活期生效、角标同机制）；**不涉 `shortcuts.ts`**（该文件只有全局分发与设置页清单，磁贴快捷键监听一贯在 GuidePage 内） |
+| 设置引导区块 | `src/renderer/src/components/settings-dialog.tsx` 连接页签 | availability ≠ available 时渲染：一句话介绍 + GitHub 链接 + 「重新检测」（`probeBoard()`，转圈态） |
+| i18n | `src/renderer/src/i18n/index.ts` | `board*` 键中英两份 |
+
+依赖方向：`components → store → shared/board-rpc`；`board-rpc.ts` 零渲染依赖、不依赖
+rest-client（同层并列）。
+
+### 2.3 状态模型与探测
+
+```
+type BoardAvailability = "unknown" | "available" | "unavailable"
+```
+
+- `unknown`：初始态 + 探测网络失败。按隐藏展示（无磁贴、设置区块照常渲染），不写死
+  结论，下次触发点自动重探。
+- `available` / `unavailable`：探测 200 / 插件缺失信号的确定性结论。
+- 缓存：AppStore 内 `Record<生效baseUrl, BoardAvailability>`，键 = **连接生效
+  baseUrl**（doConnect 成功段取值：attach = `profile.baseUrl`；managed = managed
+  启动得到的生效地址——`profile.baseUrl` 对 managed 是占位/空值，不能作键，否则多
+  managed profile 同键串台、探测目标指错；探测目标与键同源），**不持久化**——持久化
+  会在用户卸载插件后留下死磁贴（宁可每次连接多一发探测，D10）。
+
+探测触发点（全量枚举，零定时器；对齐移动端 N-1 教训——触发点挂连接生命周期，不挂
+组件挂载）：
+
+| 触发点 | 位置 | 说明 |
+|---|---|---|
+| 连接成功 | `AppStore.doConnect()` 成功段（profileKey 落位后）→ `ensureBoardProbe()` | 覆盖启动首连、重连、切 profile、managed 启动；按连接生效 baseUrl 查缓存，无确定性结论才真探（同键走缓存，幂等）；纳入 doConnect 代际守卫（越代放弃） |
+| 「重新检测」按钮 | 设置引导区块 → `probeBoard()` | 强制重探（不查缓存），覆盖「运行中装插件」与热加载安装窗口（L-1 保留项的自愈路径） |
+
+与移动端的差异：**无 app resumed 强探**（桌面常驻，无 lifecycle 对应物）。「运行中装
+插件」的发现路径 = 设置引导区块手动重探；「运行中插件消失」的收敛路径 = 页内请求撞
+缺失信号（见 §2.5 收敛链）。窗口 focus 不做触发点（v1，避免高频 Alt-Tab 白发探测；
+代价是运行中装插件后磁贴不自动出现——用户刚装完插件，去设置重探是自然动作）。
+
+### 2.4 Tab 形态
+
+- **TabEntity**：`kind: "board"`、`key: "board"`（全局单例，Tab 注册制按 key 去重）、
+  `projectId: ""`（无项目归属——已核对：projectId 全部消费点要么 kind 守卫为 chat，要么
+  与真实 pid 精确比对，`""` 天然落出「不随项目关闭」预期）、`directory` 不设（豁免
+  作用域过滤）、`title` 由 `displayTabTitle` 固定文案映射（diff 先例，i18n
+  `boardTitle`，机器值不落 store）。
+- **作用域豁免与涟漪面**：Tab 条过滤 `tab.directory === scopeDir` 处放行 board
+  （`|| tab.kind === "board"`，唯一落点）。豁免的涟漪面逐一表态（均接受不改）：
+  - `cycleTab`（Ctrl+Tab / Ctrl+PgUp/PgDn）按 directory 过滤 → **键盘循环切不到
+    board Tab**——接受：board 是全局单例，磁贴（Ctrl+T 引导页）直达，为此扩
+    cycleTab 语义不值；Tab 条点击/磁贴是常规路径。
+  - 拖拽重排：board 参与每个作用域的排序投影，A 作用域重排改变它在 B 作用域投影中
+    的相对位置——接受：单例 Tab 无作用域语义，排序只影响 Tab 条排布，无功能影响。
+  - 溢出菜单与容量计算把 board 计入每个作用域——接受：单例只占一位。
+- **不持久化**（D2）：`PersistedTabKind` 不加 `board`；tab-session 的
+  sanitize/derive/teardown 修剪（仅 terminal/browser）均不触及。冷启动不恢复 board
+  Tab。重开零成本（无会话无订阅，挂载即拉，见 §2.6）。
+- **连接存活期**：「跨作用域恒可见」限同一连接存活期内。`teardownConnection`（切
+  profile、显式断连、managed 重启）清空全部 live tabs——board Tab 随之消失且**不
+  恢复**（D2 推论：chat/file/diff 有持久层恢复，board 重开 = 一次磁贴点击 + 一次
+  拉取，持久化无收益）。**SSE 瞬断（degraded）不影响 board**——轮询是独立 fetch，
+  不走 SSE 流；连接级重连（doConnect 全量对账）不单独处理 board。
+- **不进关闭栈**（design-keyboard-shortcuts §2）：`pushClosedTab` 已做
+  `directory: tab.directory ?? ""` 收敛——类型层面不会失败，排除必须靠**行为守卫**：
+  `pushClosedTab` 对 `kind === "board"` 早退（或 `closeTabInteractive` 分流，二选一，
+  落点实现时定）。不守卫的可达后果：board 条目以 directory `""` 常驻关闭栈（占 20
+  位配额、永不可恢复的死条目）；无项目空状态（scope `""`）下 Ctrl+Shift+T 命中后
+  被 `restoreClosedTab` 的未知 kind 分支静默吞掉。关闭后重开走磁贴（Ctrl+T 引导页
+  随时可达）。
+- **关闭与回退特判（阻塞级边界，评审 #1）**：board 关闭无确认（v1 只读无副作用）。
+  激活回退**不得复用** closeTab 现有全局采样——`closed.directory ?? null` 对 board
+  走 `null` 分支 = 全局 tabs 采样（该分支现存代码不可达，board 是第一个触发者），
+  回退结果几乎必然是**其他作用域的隐藏 Tab**，违反 design-layout「关闭 Tab 后的激活
+  回退只在当前作用域可见 Tab 内选择」锁定规则；伴随 `recordScopeActive("",
+  fallbackKey)` 写脏空键。特判：**board 关闭（用户关闭 / 插件消失收敛，同一路径）的
+  回退候选按当前作用域可见 Tab 集合（`scopeQuery.directory` 过滤）采样**，选中者激
+  活并落其作用域键；当前作用域无其他可见 Tab → 引导页（与「作用域无 Tab 则显示引导
+  页」既有规则衔接）。此特判不是对 layout §97 的修订，恰是对它的遵守——board 本身
+  豁免作用域，其回退必须显式落回作用域语义；design-layout 须补 board 例外注记（见
+  §2.7）。
+- **内容分发**：`workspace.tsx` active 分发处加 `board` 分支 → `<BoardView/>`；Tab
+  切走即卸载（与全部 kind 同机制），轮询随之停止（cleanup 清 interval）。
+
+### 2.5 运行中插件消失的收敛链
+
+| 起点 | 路径 |
+|---|---|
+| board Tab 开着（页内轮询/刷新在途请求） | 响应 400 插件缺失信号 → `markBoardUnavailable()`：置缓存 unavailable + 关闭 board Tab（激活回退走 §2.4 特判：当前作用域可见 Tab 采样，空则引导页）→ 设置引导区块下次打开即出现 |
+| board Tab 没开（磁贴残留陈旧 available） | 点磁贴开 Tab → BoardView 首拉撞缺失信号 → 同上收敛；`openBoardTab()` 对已知 unavailable 防御不开 |
+
+陈旧 available 态（运行中卸载插件但 board Tab 未开）v1 不主动探测清理——被动入口零
+打扰原则下，代价收敛为「点一次磁贴 → Tab 即关」，可接受。
+
+### 2.6 UI
+
+**列表态**：
+
+- 工具条：筛选（开放[默认]/已关闭/全部）+ 刷新按钮（在途转圈，对齐文件树手动刷新
+  idiom——桌面无下拉刷新）。筛选换 `archived` 参数**服务端重拉**，不做客户端二次筛
+  （移动端 D6 同款）。
+- 主题卡片：title + 状态标识（已关闭灰标）+ 帖数 + 最近活动相对时间 + description
+  最多 2 行省略。无未读概念（服务器无已读 API）。
+- 点击卡片 → 页内切详情态（不开新 Tab，D8）。
+- 空态：「看板还没有主题」；错误态：一行错误文案 + 重试按钮（轻量重试，无退避——
+  加载是用户主动行为或轮询下一 tick 自愈）。
+
+**详情态**：
+
+- 主题头：title、状态、description（完整）、创建时间、返回按钮。
+- 帖子流：时间序。每帖：`authorTitle` 显示名（`author === "human"` 加「人」徽标）+
+  kind 徽标（note/question/result/decision/task 文本小标签，低饱和中性样式，不引入
+  新色 token——视觉细节按 DESIGN.md/tokens.css 实现时定）+ 相对时间 + 正文。
+- 正文 markdown：共享 `Markdown` 组件（streamdown，消息流/文件预览之后的第三个消费
+  方）**默认管线零定制**——不传 `remarkPlugins`/`img` 覆写。不接 `ob-file` autolink
+  （移动端 D9 同款：帖子跨项目/跨 worktree，项目内路径语义不成立）；http(s) 外链由
+  streamdown 既有 link safety 处理。围栏代码块/表格/GFM alert 由既有管线免费继承。
+- `authorDirectory` 不展示（同移动端：路径泄漏面 + 对读者无意义）。
+
+**轮询**（BoardView 内自治，store 不感知）：
+
+- 挂载即拉一次；激活期间 `setInterval` 5s：列表态重拉 `list`（带当前筛选参数）、
+  详情态重拉 `read`（**全量，显式 `last: 200`**——契约默认 50、上限 200，省略参数
+  即落 50，>50 帖主题静默截断；不做 since 水位线——移动端 D7 同款，单主题几十帖
+  封顶；插件出 `rpc.board.updated` 事件后整段重审）。
+- 回调内 `document.hidden` 检查：后台窗口跳过本轮（interval 照跑，回到可见下一
+  tick 恢复——不挂 visibilitychange 监听，Keep Lean）。
+- Tab 切走组件卸载 → effect cleanup `clearInterval` 停表（React 不自动清 interval，
+  漏写 cleanup = 卸载后闭包空转发请求；这是唯一清理面，无 store 侧/生命周期钩子）。
+- 竞态守卫：请求序号（seq），旧响应后到不覆盖新快照（手动刷新/筛选切换/轮询并发）。
+- 轮询撞插件缺失信号走 §2.5 收敛链；撞网络错误**不置错误态**（保留旧数据 + 静默，
+  下一 tick 自愈——轮询失败与用户主动刷新失败分开处理，后者才上错误态）。
+
+**引导页磁贴**：
+
+- 第四磁贴「留言板」（lucide `MessagesSquare`），**available 时才渲染**——unavailable
+  /unknown 不渲染（最小打扰，对齐移动端 D4「不占 Tab」）；磁贴区从 3 变 2/3 个，布局
+  自适应。
+- Ctrl+4 快捷键（磁贴体系同款：**监听在 GuidePage 内**，与 Ctrl+1/2/3 同位置——
+  `shortcuts.ts` 只有全局分发与设置页清单，不涉及；仅引导页存活期生效、Ctrl 按住
+  角标经 `ctrl-held.ts` 模块级单例自动继承、unavailable 同禁用态无效果）。
+- 点击 → `store.openBoardTab()`（幂等：已开则激活）。
+
+**设置引导区块**（连接页签服务器列表下方，条件渲染 `availability !== "available"`）：
+
+- 一句话介绍（服务上所有会话共享的主题留言板，会话间唯一协调通道）+ GitHub 链接
+  （`https://github.com/cyrasafia/opencode-collab`，系统浏览器打开）+ 「重新检测」
+  按钮（`probeBoard()`，在途 LoaderCircle 转圈；翻 available 后区块自然消失、磁贴
+  出现）。
+- available 时整个区块不渲染（D4 同款：已安装零痕迹）。
+
+**l10n**：`boardTitle`、`boardFilter*`、`boardEmpty`、`boardRefresh`、`boardBack`、
+`boardIntro*`、`boardRecheck` 等，中英 catalog（英文重写不翻译，沿用 i18n 原则）。
+
+### 2.7 实施时的文档同步清单
+
+本设计触及两份既有设计文档的锁定表述，实施时**须同步改写**（AGENTS.md：修订需在
+文档内改写决策及依据，不得只改代码留文档过期）：
+
+| 文档 | 同步点 |
+|---|---|
+| `docs/design/design-layout.md` §4 Tab 规则 | 「全 kind 按 directory 匹配」补 board 例外（全局单例豁免过滤）+ 关闭回退特判注记（§2.4） |
+| `docs/design/design-keyboard-shortcuts.md` §1.1 | 磁贴快捷键清单补 Ctrl+4（留言板，available 门控） |
+
+## 3. 场景验证
+
+| # | 场景 | 预期 |
+|---|---|---|
+| S1 | 未装插件冷启动 | 探测 `rpc.unavailable` → 无磁贴；设置连接页签出现引导区块 |
+| S2 | 已装插件冷启动 | 探测 200 → 磁贴出现；初始 unknown 帧短暂无磁贴，一次 RTT（弱网数百 ms）后补上，可接受 |
+| S3 | 探测网络失败 | `unknown` → 按隐藏展示，无弹窗；下次连接/重探自愈 |
+| S4 | 运行中插件消失，board Tab 开着 | 页内请求撞缺失信号 → `markBoardUnavailable()` → Tab 关闭（激活回退），设置引导区块出现 |
+| S5 | board Tab 没开，插件运行中消失 | 磁贴残留陈旧 available；点磁贴 → 开 Tab 首拉收敛（开即关） |
+| S6 | 切 profile（A 有插件、B 无） | doConnect → `ensureBoardProbe` 按 baseUrl 缓存分流；切回 A 走缓存不重探 |
+| S7 | 已关闭主题 | 默认「开放」筛选不出现；切「全部/已关闭」可见；详情可进 |
+| S8 | 空看板（0 主题） | 空态文案，无报错 |
+| S9 | 筛选切换/手动刷新/轮询并发竞态 | seq 守卫：旧响应后到不覆盖新快照 |
+| S10 | 未认证（401） | 走共享认证链，BoardRpc 零特殊分支（同 RestClientOptions 凭证） |
+| S11 | 设置「重新检测」→ available | 区块消失、磁贴出现；热加载安装窗口（L-1）经强制重探自愈 |
+| S12 | 帖子含代码块/表格/外链/GFM alert | 共享 Markdown 管线渲染；外链走既有 link safety；无 ob-file autolink |
+| S13 | 窗口最小化/遮挡期间轮询 | `document.hidden` 跳过请求，回可见下一 tick 恢复 |
+| S14 | 切走 board Tab 再切回 | 组件卸载重挂载：轮询停止/重启、页内视图回列表态（D9 已知取舍）、数据重拉 |
+| S15 | Ctrl+4 在 unavailable 态 | 无效果（磁贴不存在，同禁用态语义） |
+| S16 | 重启应用 | board Tab 不恢复（D2）；可用性重新探测（缓存不持久化） |
+| S17 | managed 模式连接 | 探测目标与缓存键 = 生效 baseUrl（managed 启动地址），非 `profile.baseUrl` 占位值；多 managed profile 不串台 |
+| S18 | 切 profile / 显式断连 / managed 重启 | board Tab 随 teardown 消失且不恢复（D2 推论）；重开走磁贴 |
+| S19 | SSE 瞬断（degraded） | board 轮询不受影响（独立 fetch，不走 SSE 流） |
+| S20 | board Tab 关闭（作用域 A 激活中，全局数组相邻位是作用域 B 的 Tab） | 回退按**当前作用域可见 Tab** 采样——不激活到隐藏的跨作用域 Tab（layout §97）；作用域无其他 Tab → 引导页；不写脏 `recordScopeActive("")` 键 |
+| S21 | 关闭 board 后 Ctrl+Shift+T | 关闭栈无 board 条目（行为守卫）——不命中死条目、无项目空状态下不被静默吞掉 |
+| S22 | 中文/非 Latin1 密码 | `basicAuthHeader` 安全编码，探测/拉取正常（认证头不 `btoa` 直拼） |
+
+## 4. 关键设计决策
+
+| # | 决策 | 理由 |
+|---|---|---|
+| D1 | v1 只读，不接 `board/post` | 与移动端 v1 对齐（两端行为一致，后续一起升级）；发帖是二期议题 |
+| D2 | board = Tab 注册制新 kind、全局单例（key `board`）、豁免作用域过滤、不持久化不进关闭栈 | Everything is a tab；看板是 server 级协调面，无 directory 语义；重开零成本，持久化与关闭栈记忆无收益（无状态可恢复）。**推论**：teardown（切 profile/断连/managed 重启）后不恢复；**关闭回退必须特判**为按当前作用域可见 Tab 采样（§2.4——现 closeTab 全局采样分支会让 board 激活到隐藏的跨作用域 Tab，违反 layout §97） |
+| D3 | 判别信号 = `type ∈ {"rpc.unavailable", "rpc.method_not_found"}`（400 + `_tag:"RpcError"`） | 承重墙。移动端 §9 勘误实测：两条代码路径（未注册命名空间级拒绝 / 已注册方法级兜底）；与业务 `not_found`、网络失败、401 严格可分。桌面端直接继承最终形态，不重蹈单一信号假设 |
+| D4 | 探测触发点 = doConnect 成功段 + 设置「重新检测」；不做窗口 focus 触发 | N-1 教训：触发点挂连接生命周期。桌面无 resumed 对应物；focus 高频白发探测；「运行中装插件」由显式重探覆盖（引导区块就在那），「运行中卸载」由页内请求收敛（§2.5） |
+| D5 | **激活期间 5s 轮询**（列表 list / 详情 read 全量），与移动端 D3「不轮询」**有意分歧** | 移动端否决轮询的理由（后台/电量成本）在桌面端不成立：看板激活常驻观察是桌面主场景（等 result 帖）；本地 SQLite 毫秒级（插件指南背书）；插件指南本身建议「看板页打开期间每 3~5s 轮询」。实现面：工作区仅渲染激活 Tab → 切走即卸载停表（清理仅 effect cleanup 清 interval）；`document.hidden` 门控后台窗口。等 `rpc.board.updated` 上 SSE 后两端一起升级订阅 |
+| D6 | 插件 RPC 独立 `board-rpc.ts`，不进 `rest-client.ts`；但**复用其纯工具函数**（`basicAuthHeader` / `classifyFetchError`） | rest-client 对齐官方 v2 spec（pin 审计基线），审计面 = 端点与契约形状，插件私约混入破坏审计口径（移动端 D11 同款）；纯工具函数不承载契约，复用反消重复（含非 Latin1 密码编码坑） |
+| D7 | 帖子 markdown 用共享 `Markdown` 组件默认管线，不接 `ob-file` autolink | 跨项目路径语义不成立（移动端 D9 同款）；streamdown 默认管线对 board 是零定制消费方，第三消费方零改动 |
+| D8 | 单 Tab 内两级视图（列表 ↔ 详情），详情不开新 Tab | diff「单 Tab + 页内切换」idiom；v1 只读无并排对比需求，多 Tab 徒增 Tab 条噪声 |
+| D9 | 详情态页内状态不跨 Tab 切换保留（切走回列表态） | v1 不做（对比 design-tab-state-memory 的预览态记忆）；帖子流无视图状态可记，重进详情 = 一次点击 + 一次拉取 |
+| D10 | 可用性缓存 `Record<baseUrl>` 内存不持久化 | 卸载插件后残留死磁贴的代价 > 每连接一发探测的成本（移动端 D10 同款）；键不含凭证字段 |
+
+## 5. 不做的事
+
+- 人发帖/回复（RPC `board/post` 已存在，二期再议；届时 `author` 传用户显示名）
+- 未读标记 / 已读水位线（服务器无已读 API）
+- `rpc.board.updated` SSE 订阅（插件事件未上全局 SSE 流；上线后与移动端一起升级）
+- 多 profile/多服务器看板聚合（单激活 profile 模型下无此场景）
+- 主题创建/关闭/删除管理操作（会话侧工具的事，GUI 只读）
+- `authorDirectory` 展示
+- 无项目空状态下的看板入口（该态 Tab 条不渲染；看板非初始引导流程的一部分）
+- 设置独立「留言板」页签（available 时无设置项可放；引导区块内联进连接页签）
+
+## 6. 评审记录（迭代追加）
+
+### 设计评审（2027-01-01，reviewer 子会话，只读）
+
+评审范围：设计文档（无代码改动）。总评：**需修订后可合入**——核心方案（三态可用性 +
+Tab 注册制新 kind 全局单例 + 独立 RPC 文件 + 激活期轮询）成立，判别承重墙（双信号勘误
+继承）经独立复验；对代码现状断言 12 项抽查全中。主要缺口集中在 board 作为「无
+directory Tab」与既有 Tab 生命周期机制的边界（关闭回退/关闭栈/teardown/managed 键），
+修订均为文档层面，不动架构。
+
+| 编号 | 位置 | 优先级 | 问题与修复 |
+|---|---|---|---|
+| 1 | §2.4 关闭回退、§2.5 `markBoardUnavailable()` | 🔴 阻塞 | 复用 closeTab 既有回退会激活到**隐藏的跨作用域 Tab**（`closed.directory ?? null` → 全局采样分支，board 是第一个触发者；伴随 `recordScopeActive("")` 脏键），违反 design-layout §97 锁定规则。修复：§2.4 新增「关闭与回退特判」——回退候选按当前作用域可见 Tab（`scopeQuery.directory` 过滤）采样，空则引导页；写明是对 layout §97 的遵守而非修订，layout 同步入 §2.7 |
+| 2 | §2.1 第 4 点、§2.6 轮询段 | 🟡 中 | 「零清理代码」是实施陷阱：React 不自动清 `setInterval`，漏 cleanup = 卸载后闭包空转发请求。修复：改写为「清理面仅 effect cleanup 一处（`clearInterval`）」 |
+| 3 | §2.3 缓存键 | 🟡 中 | managed 模式下 `profile.baseUrl` 是占位/空值（生效地址 = `managedBaseUrl ?? activeProfile.baseUrl`）——按字面实现多 managed profile 同键串台、探测目标指错。修复：键与探测目标统一为 doConnect 成功段的**连接生效 baseUrl**；场景表补 S17 |
+| 4 | §2.3/§3 | 🟡 中 | 重连/切 profile 期间 board Tab 表现缺失：`teardownConnection` 清空全部 live tabs，board 不恢复（D2 推论）但设计未写，「恒可见」表述与之矛盾。修复：§2.4 补「连接存活期」小节（限定同一连接存活期 + SSE 瞬断不影响）；场景表补 S18/S19 |
+| 5 | §2.4 关闭栈 | 🟡 中 | 机制依据不成立：`pushClosedTab` 已做 `directory ?? ""` 收敛，类型不会失败，排除必须靠**行为守卫**（`pushClosedTab` kind 早退或 `closeTabInteractive` 分流）；不守卫的后果 = directory `""` 死条目占关闭栈配额 + 无项目空状态 Ctrl+Shift+T 被未知 kind 分支静默吞掉。修复：§2.4 改写为行为守卫描述；§2.2 改点表补关闭栈守卫行；场景表补 S21 |
+| 6 | §2.4 作用域豁免 | 🟢 低 | 豁免涟漪面未枚举：`cycleTab` 键盘循环切不到 board、拖拽重排跨作用域投影、溢出菜单计入。修复：§2.4 补「涟漪面」逐项表态（均接受不改，写明理由） |
+| 7 | §2.2/§2.6 磁贴快捷键 | 🟢 低 | 文件归属写错：Ctrl+1/2/3 监听在 workspace.tsx GuidePage 内（`shortcuts.ts` 只有全局分发与设置页清单）。修复：§2.2/§2.6 改为 GuidePage 监听 + `ctrl-held.ts` 角标自动继承，明示不涉 `shortcuts.ts` |
+| 8 | §2.6 详情态 read | 🟢 低 | 未钉 `last` 参数：契约默认 50，省略即 >50 帖静默截断，与「全量」矛盾。修复：写明显式 `last: 200` |
+| 9 | §2.1 认证同构 | 🟢 低 | 独立拼认证头有非 Latin1 密码坑（`btoa` 直拼抛 `InvalidCharacterError`）。修复：点名复用 `basicAuthHeader`；场景表补 S22 |
+| 10 | §2.2 | 🟢 低 | 缺文档同步清单（design-layout §Tab 规则例外、keyboard-shortcuts §1.1 Ctrl+4）。修复：新增 §2.7 |
+| 11 | §1.2 判别表 | nit | 「2027-01-01 前日真机实测」与事实不符（勘误提交 `8e193fc` 为当日 22:53 +0800）。修复：改「当日」 |
+| 12 | §2.2 依赖方向 | nit | 「不依赖 rest-client」覆盖不到纯工具函数复用。修复：`basicAuthHeader`/`classifyFetchError` 复用写入 §2.1 第 3 点与 D6（审计面 = 端点与契约形状，纯函数不承载契约） |
+
+保留项（不修，作者裁量）：GitHub 链接有效性本环境无法验证（不影响设计成立）；
+streamdown 外链 link safety 未逐行核验（消息流同一管线在用，S12 实现验收覆盖）。
+
+### 修订复审
+
+| 编号 | 修复 | 复核 |
+|---|---|---|
+| 1 | §2.4「关闭与回退特判」+ §2.7 layout 同步 + S20 | ✅ |
+| 2 | §2.1 第 4 点 / §2.6 轮询段 cleanup 措辞 | ✅ |
+| 3 | §2.3 缓存键改连接生效 baseUrl + 触发表 + S17 | ✅ |
+| 4 | §2.4「连接存活期」+ §2.1 第 2 点限定 + S18/S19 | ✅ |
+| 5 | §2.4 行为守卫改写 + §2.2 关闭栈守卫行 + S21 | ✅ |
+| 6 | §2.4「涟漪面」三项表态 | ✅ |
+| 7 | §2.2/§2.6 快捷键归属改 GuidePage + ctrl-held | ✅ |
+| 8 | §2.6 `last: 200` | ✅ |
+| 9 | §2.1 复用 `basicAuthHeader` + S22 | ✅ |
+| 10 | §2.7 文档同步清单 | ✅ |
+| 11 | §1.2 「当日」 | ✅ |
+| 12 | §2.1 第 3 点 + D6 工具复用理由 | ✅ |
