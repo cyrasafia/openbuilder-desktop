@@ -1,7 +1,7 @@
 # design-board：留言板（collab-board）前端接入
 
 > 状态：**设计稿·已评审**（2027-01-01 设计评审 1 轮共 12 项意见全部修复；2027-01-02
-> 按用户裁定第二轮修订——全局单例 → 普通作用域 Tab、新增视图状态保存，见 §6.2；
+> 按用户裁定两轮修订——普通作用域 Tab、视图状态保存、插件缺失态引导，见 §6.2/§6.3；
 > 实施版本归属建议 v0.6 首批）
 > 参考来源：**openbuilder design-board.md**（移动端已实现版，含 §9 判别勘误——worktree
 > curious-tiger @ `8e193fc`；主仓文档 §1.2 仍是勘误前旧判别，勿照抄）。移动端已踩过的坑
@@ -100,7 +100,7 @@ board RPC 通用约定：请求体包一层 `{"input":{...}}`；成功 200 `{"ou
 |---|---|---|
 | `BoardRpc` | `src/shared/board-rpc.ts` | list / read / probe 三方法；解析 `{"input":{}}`/`{"output":{}}` 信封；把插件缺失信号（双信号，§1.2）翻译为类型化 `BoardUnavailableError`；not_found/closed 翻译为带 `type` 的业务错误。认证头复用 `basicAuthHeader`、错误分类复用 `classifyFetchError`（§2.1 第 3 点） |
 | board 类型 | `src/shared/board-rpc.ts` | `BoardTopic` / `BoardPost` / `BoardTopicDetail` / `BoardAvailability`（手写模型，不进 api-v2-types——插件数据非官方契约） |
-| AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 关闭**全部** board 实例，走既有 closeTab 路径）/ `openBoardTab(directory, projectId)`（开当前作用域实例 + 激活，幂等：已有 `board:<directory>` 则激活） |
+| AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 广播，**不关 Tab**——实例切缺失态，§2.5）/ `openBoardTab(directory, projectId)`（开当前作用域实例 + 激活，幂等：已有 `board:<directory>` 则激活） |
 | Tab 状态层 | `app-store.ts` + `src/shared/tab-session.ts` | `boardViews`（`Record<key, BoardTabState>`，内存，§2.4b）+ `PersistedTabKind` 增 `"board"`——Tab 本体与视图状态进既有持久投影，冷启动/重连恢复 |
 | `BoardView` | `src/renderer/src/components/board-view.tsx` | Tab 内容组件：列表态（筛选 + 主题卡片 + 刷新）/ 详情态（主题头 + 帖子流 + 返回 + 刷新）+ 轮询 + 空错态；卸载时视图状态写回 store，挂载时恢复（§2.4b） |
 | Tab 条接线 | `src/renderer/src/components/workspace.tsx` | **零豁免**（directory 正常过滤）；`displayTabTitle` 固定文案、active 分发渲染加 `board` 分支、Tab 图标 lucide `MessagesSquare` |
@@ -135,8 +135,8 @@ type BoardAvailability = "unknown" | "available" | "unavailable"
 | 「重新检测」按钮 | 设置引导区块 → `probeBoard()` | 强制重探（不查缓存），覆盖「运行中装插件」与热加载安装窗口（L-1 保留项的自愈路径） |
 
 与移动端的差异：**无 app resumed 强探**（桌面常驻，无 lifecycle 对应物）。「运行中装
-插件」的发现路径 = 设置引导区块手动重探；「运行中插件消失」的收敛路径 = 页内请求撞
-缺失信号（见 §2.5 收敛链）。窗口 focus 不做触发点（v1，避免高频 Alt-Tab 白发探测；
+插件」的发现路径 = 设置引导区块手动重探；「运行中插件缺失」的收敛 = 页内请求撞缺失
+信号切缺失态（见 §2.5）。窗口 focus 不做触发点（v1，避免高频 Alt-Tab 白发探测；
 代价是运行中装插件后磁贴不自动出现——用户刚装完插件，去设置重探是自然动作）。
 
 ### 2.4 Tab 形态（普通作用域语义）
@@ -188,15 +188,30 @@ interface BoardTabState {
   不发生）或滚动越界（帖子变少），落回列表态顶部——状态是「尽力恢复」语义，不是
   契约。
 
-### 2.5 运行中插件消失的收敛链
+### 2.5 运行中插件缺失的收敛（2027-01-02 修订：不关 Tab，Tab 内缺失态）
+
+**插件消失是环境变化，不是用户动作**——自动关 Tab 会丢弃用户上下文（正在看的主题、
+滚动位置）且不可预期；已开的 board Tab 本身就是最好的安装引导面（语义对齐移动端
+介绍页）。
 
 | 起点 | 路径 |
 |---|---|
-| 任一 board 实例开着（页内轮询/刷新在途请求） | 响应 400 插件缺失信号 → `markBoardUnavailable()`：置缓存 unavailable + 关闭**全部** board 实例（各作用域；激活回退走既有 directory 采样路径）→ 设置引导区块下次打开即出现 |
-| board 无实例（磁贴残留陈旧 available） | 点磁贴开当前作用域实例 → BoardView 首拉撞缺失信号 → 同上收敛；`openBoardTab()` 对已知 unavailable 防御不开 |
+| 任一 board 实例开着（页内轮询/刷新/首拉在途请求） | 响应 400 插件缺失信号 → `markBoardUnavailable()`：置缓存 unavailable + 广播（磁贴/设置区块响应）→ 各实例**保留 Tab**，内容切「插件缺失态」（下述）；轮询停止；视图状态原地保留（§2.4b） |
+| 无实例（磁贴残留陈旧 available） | 点磁贴开当前作用域实例 → 首拉撞缺失信号 → 同上（Tab 落缺失态，不再「开即关」）；磁贴自下次引导页渲染起消失 |
 
-陈旧 available 态（运行中卸载插件但 board Tab 未开）v1 不主动探测清理——被动入口零
-打扰原则下，代价收敛为「点一次磁贴 → Tab 即关」，可接受。
+**插件缺失态**（BoardView 覆盖态，整页替代列表/详情内容）：
+
+- 错误原因：一句人话（「留言板插件不可用或未安装」），不透出原始 `type` 值
+- 安装引导文案：指向注册方式（全局 `~/.config/opencode/opencode.jsonc` 的 plugins
+  数组注册，详见仓库 README），具体措辞 i18n 实现时定
+- 按钮「打开 GitHub 项目」：系统浏览器打开 `https://github.com/cyrasafia/opencode-collab`
+- 按钮「重新检测」：`probeBoard()` 强制重探——翻 available 即**原地恢复**：内容拉取
+  重启、轮询恢复、视图状态按 §2.4b 命中（回到缺失前的列表/详情位置）；磁贴自下次
+  引导页渲染出现
+- 视图状态不清除：缺失是覆盖态，`boardViews` 原样保留
+
+设置引导区块（§2.6）保留——两处引导服务不同人群：区块 = 未装且没开 Tab 的被动
+发现入口；缺失态 = 已开 Tab 的现场引导。
 
 ### 2.6 UI
 
@@ -229,7 +244,8 @@ interface BoardTabState {
 - 挂载即拉一次；激活期间 `setInterval` 5s：列表态重拉 `list`（带当前筛选参数）、
   详情态重拉 `read`（**全量，显式 `last: 200`**——契约默认 50、上限 200，省略参数
   即落 50，>50 帖主题静默截断；不做 since 水位线——移动端 D7 同款，单主题几十帖
-  封顶；插件出 `rpc.board.updated` 事件后整段重审）。
+  封顶；插件出 `rpc.board.updated` 事件后整段重审）。**缺失态不启动轮询**（§2.5）；
+  「重新检测」恢复 available 后重启。
 - 回调内 `document.hidden` 检查：后台窗口跳过本轮（interval 照跑，回到可见下一
   tick 恢复——不挂 visibilitychange 监听，Keep Lean）。
 - Tab 切走组件卸载 → effect cleanup `clearInterval` 停表（React 不自动清 interval，
@@ -283,8 +299,9 @@ interface BoardTabState {
 | S1 | 未装插件冷启动 | 探测 `rpc.unavailable` → 无磁贴；设置连接页签出现引导区块 |
 | S2 | 已装插件冷启动 | 探测 200 → 磁贴出现；初始 unknown 帧短暂无磁贴，一次 RTT（弱网数百 ms）后补上，可接受 |
 | S3 | 探测网络失败 | `unknown` → 按隐藏展示，无弹窗；下次连接/重探自愈 |
-| S4 | 运行中插件消失，board 实例开着 | 页内请求撞缺失信号 → `markBoardUnavailable()` → **全部** board 实例关闭（既有回退路径），设置引导区块出现 |
-| S5 | 无 board 实例，插件运行中消失 | 磁贴残留陈旧 available；点磁贴 → 开实例首拉收敛（开即关） |
+| S4 | 运行中插件缺失，board 实例开着 | 请求撞缺失信号 → Tab **不关**，内容切缺失态（原因 + 安装引导 + GitHub 按钮 + 重新检测）；轮询停；视图状态原地保留 |
+| S5 | 无 board 实例，插件运行中缺失 | 磁贴残留陈旧 available；点磁贴 → 开实例首拉落缺失态；磁贴下次引导页渲染消失 |
+| S5b | 缺失态「重新检测」→ available | 原地恢复：内容拉取、轮询重启、视图状态命中 §2.4b（回到缺失前位置）；磁贴下次引导页出现 |
 | S6 | 切 profile（A 有插件、B 无） | doConnect → `ensureBoardProbe` 按生效 baseUrl 缓存分流；切回 A 走缓存不重探 |
 | S7 | 已关闭主题 | 默认「开放」筛选不出现；切「全部/已关闭」可见；详情可进 |
 | S8 | 空看板（0 主题） | 空态文案，无报错 |
@@ -295,7 +312,7 @@ interface BoardTabState {
 | S13 | 窗口最小化/遮挡期间轮询 | `document.hidden` 跳过请求，回可见下一 tick 恢复 |
 | S14 | 切走 board Tab 再切回 | 组件卸载重挂载：轮询停止/重启；**视图状态恢复**（筛选 + 列表滚动，或详情 topicID + 滚动进度，§2.4b）；数据重拉 |
 | S15 | Ctrl+4 在 unavailable 态 | 无效果（磁贴不存在，同禁用态语义） |
-| S16 | 重启应用 | board Tab 经 tab-session 持久投影恢复（chat/file 同语义），视图状态一并恢复 |
+| S16 | 重启应用 | board Tab 经 tab-session 持久投影恢复（chat/file 同语义），视图状态一并恢复；若插件仍缺失，挂载首拉落缺失态（S4 同款） |
 | S17 | managed 模式连接 | 探测目标与缓存键 = 生效 baseUrl（managed 启动地址），非 `profile.baseUrl` 占位值；多 managed profile 不串台 |
 | S18 | 切 profile / 显式断连 / managed 重启 | board Tab 随 teardown 清空、持久投影按 profileKey 切片保留——切回 profile 恢复（chat/file/diff 同语义） |
 | S19 | SSE 瞬断（degraded） | board 轮询不受影响（独立 fetch，不走 SSE 流） |
@@ -320,6 +337,7 @@ interface BoardTabState {
 | D8 | 单 Tab 内两级视图（列表 ↔ 详情），详情不开新 Tab | diff「单 Tab + 页内切换」idiom；详情视图状态由 §2.4b 保存（初版「多 Tab 才能保状态」的前提已被推翻——单实例保存即可） |
 | D9 | **视图状态保存**（推翻初版「不保存」）：筛选值/列表滚动/详情 topicID/详情滚动，实例级存 `boardViews` + tab-session 持久投影，切 Tab/切作用域/关闭栈/重启四路径同源恢复 | 用户裁定 2027-01-02：board 是列表+详情二合一 Tab，这些状态有保存价值——「关闭恢复还是切工作区都不保存」不可接受。对齐 chat 滚动锚先例（会话恢复滚动，看板同权） |
 | D10 | 可用性缓存 `Record<生效baseUrl>` 内存不持久化 | 卸载插件后残留死磁贴的代价 > 每连接一发探测的成本（移动端 D10 同款）；键不含凭证字段。注意与 D9 区分：**可用性**是环境态（探测即得，持久化有害），**视图状态**是用户态（重建成本高，持久化有益） |
+| D11 | 运行中插件缺失**不自动关 Tab**：实例内容切「缺失态」（错误原因 + 安装引导文案 + GitHub 按钮 + 重新检测，原地恢复） | 插件消失是环境变化不是用户动作——关 Tab 丢弃用户上下文（正在看的主题/滚动位置）且不可预期；缺失态 Tab 是最好的引导面（语义对齐移动端介绍页）；重探 available 原地复活，体验连续（用户裁定 2027-01-02，推翻初版「关闭全部实例」收敛） |
 
 ## 5. 不做的事
 
@@ -419,3 +437,18 @@ streamdown 外链 link safety 未逐行核验（消息流同一管线在用，S1
 第二轮未另行发起只读评审——本修订是收敛方向（删特判、回归既有机制），不是新增
 机制；§6.1 已验证过的部分（判别、探测、RPC 层、UI）未受影响。实施前实现评审照常
 执行（仓库惯例）。
+
+### 6.3 第二轮追加修订（2027-01-02，用户裁定）
+
+**裁定三：运行中插件缺失不自动关 Tab。** 用户指出：board 开着时插件缺失，不应关闭
+Tab；Tab 内容改为错误原因提示 + 安装引导文案 + 「打开 GitHub 项目」按钮。
+
+- 论据：插件消失是环境变化，自动关 Tab 丢弃用户上下文且不可预期；缺失态 Tab 本身
+  就是安装引导面。
+- 修订：§2.5 重写（收敛链 → 缺失态覆盖，含原地恢复路径）；`markBoardUnavailable`
+  语义改为「置态 + 广播，不关 Tab」；`openBoardTab` 的 unavailable 防御删除（缺失态
+  是引导面不是死 Tab，陈旧态开 Tab 落缺失态即可）；轮询缺失态停表（§2.6）；场景
+  S4/S5 重写 + 新增 S5b（原地恢复）；决策新增 D11。
+
+与 §6.2 的联动：缺失态叠加在普通作用域 Tab 上自洽——Tab 保留则作用域归属/记忆/
+持久化语义全部不变；恢复后视图状态命中 §2.4b，无额外状态分支。
