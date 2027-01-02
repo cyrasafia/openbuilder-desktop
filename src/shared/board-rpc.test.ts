@@ -109,6 +109,19 @@ describe("判别承重墙（D3 双信号）", () => {
     }
   })
 
+  it("output 内层形状不符 ⇒ BoardRpcError(bad_envelope)（评审二轮 #2：防渲染期 TypeError 崩整树）", async () => {
+    // list：output 有但缺 topics[]
+    const listClient = mkClient(() => new Response(JSON.stringify({ output: {} })))
+    const listErr = await listClient.list("false").catch((e) => e)
+    expect(listErr).toBeInstanceOf(BoardRpcError)
+    expect((listErr as BoardRpcError).type).toBe("bad_envelope")
+    // read：缺 topic / 缺 posts[]
+    const readClient = mkClient(() => new Response(JSON.stringify({ output: { topic: { id: "tp_1" } } })))
+    const readErr = await readClient.read("tp_1", 200).catch((e) => e)
+    expect(readErr).toBeInstanceOf(BoardRpcError)
+    expect((readErr as BoardRpcError).type).toBe("bad_envelope")
+  })
+
   it("网络失败（拒连）⇒ ApiError kind=network，无判别信号与缺失严格区分（§1.2）", async () => {
     const client = new BoardRpc({
       baseUrl: "http://server/",

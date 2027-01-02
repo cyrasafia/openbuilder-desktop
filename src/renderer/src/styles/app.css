@@ -5927,7 +5927,7 @@
 }
 
 .board-topic-name {
-  font-size: var(--text-lg, 18px);
+  font-size: var(--text-title-md);
   font-weight: 600;
   color: var(--on-surface);
 }

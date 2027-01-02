@@ -426,7 +426,8 @@ export function BoardView({ directory }: { directory: string }) {
               )}
               <div className="board-card-meta">
                 <span>{format(t.boardCreatedAt, { time: relativeTime(locale, detail.topic.createdAt) })}</span>
-                <span>{format(t.boardPostCount, { count: detail.posts.length })}</span>
+                {/* 权威总数 topic.posts（>200 帖时 posts.length 是 last 截断值，数字会不一致） */}
+                <span>{format(t.boardPostCount, { count: detail.topic.posts })}</span>
               </div>
             </div>
             {detail.posts.length === 0 ? (

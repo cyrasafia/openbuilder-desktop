@@ -499,3 +499,14 @@ closeTab directory 采样、managed 生效地址、代际守卫、磁贴监听�
 nit（测试覆盖缺口，记录不阻塞）：store 层 board 用例（openBoardTab 幂等/restoreSessionTab
 回填/worktree 删除）与 board-view 并发语义（seq 竞态 S9 / document.hidden S13）留待
 后续补——#1/#2 的关键回归已随修复落用例。
+
+### 6.6 提交后评审第二轮（2027-01-02，reviewer 子会话，审查提交 0c9cc7d）
+
+总评：**可以合入**，无阻塞。2 非阻塞 + 2 nit，全部采纳修复：
+
+| # | 位置 | 优先级 | 问题与修复 |
+|---|---|---|---|
+| 1 | boardProbeInflight × 代际守卫 | 🟡 非阻塞 | teardown 未清探测在途表——同地址探测窗口内（上限 15s）快速重连：新 ensureBoardProbe 被旧占位跳过、旧探测被代际守卫丢弃，两头落空 availability 停在 unknown（半死 server + SSE 自动重连真实可触发）。修复：teardown 清表 + ensureBoardProbe 收尾改身份校验删除（同 baseUrl 并发探测时旧收尾不得删新占位） |
+| 2 | 200 信封内层形状不校验 | 🟡 非阻塞 | output 有但缺内层字段：list 得 topics undefined 永挂加载态；read 得 topic undefined 渲染期 TypeError（renderer 无 ErrorBoundary，整树崩溃）。修复：list/read 各自最小形状校验（topics[]/topic+posts），不合收敛 bad_envelope 上错误态 + 用例 |
+| 3 | 功能范围未同步 spec | nit | spec-v0.6.md 尚未立稿，留言板范围暂由本设计承载——v0.6 spec 立稿时纳入（发版前动作，现不阻塞） |
+| 4 | --text-lg 未定义 + 详情帖数口径 | nit | tokens.css 无 --text-lg（回退 18px 生效，违反 token 唯一权威落点）→ 改用既有 --text-title-md；详情头帖数用 posts.length（last=200 截断值）与列表卡权威总数不一致 → 改 detail.topic.posts |

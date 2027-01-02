@@ -175,12 +175,26 @@ export class BoardRpc {
 
   /** 主题列表：archived 三值参数（wire 值，默认 false） */
   list(archived: "true" | "false" | "all"): Promise<{ topics: BoardTopic[] }> {
-    return this.call("list", { archived })
+    return this.call<{ topics?: unknown }>("list", { archived }).then((output) => {
+      // 最小形状校验（评审二轮 #2）：变形 200 响应（output 有但缺内层字段）收敛到
+      // 错误态——静默 undefined 会永挂加载态且轮询不收敛
+      if (!Array.isArray(output.topics)) {
+        throw new BoardRpcError(200, "bad_envelope", "Malformed list output: topics[] missing")
+      }
+      return output as { topics: BoardTopic[] }
+    })
   }
 
   /** 主题详情：last 显式 200——契约默认 50、上限 200，省略参数即 >50 帖静默截断 */
   read(topicID: string, last: number): Promise<BoardTopicDetail> {
-    return this.call("read", { topicID, last })
+    return this.call<{ topic?: unknown; posts?: unknown }>("read", { topicID, last }).then(
+      (output) => {
+        if (typeof output.topic !== "object" || output.topic === null || !Array.isArray(output.posts)) {
+          throw new BoardRpcError(200, "bad_envelope", "Malformed read output: topic/posts missing")
+        }
+        return output as unknown as BoardTopicDetail
+      },
+    )
   }
 
   /** 可用性探测（§2.3）：list 一发——200 = available / 缺失信号 = BoardUnavailableError /

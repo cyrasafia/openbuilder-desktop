@@ -1365,6 +1365,10 @@ export class AppStore {
     this.boardRpc = null
     this.boardTarget = null
     this.boardViews = {}
+    // 探测在途占位随连接作废（评审二轮 #1）：不清则同地址探测窗口内（上限 15s）
+    // 快速重连时新 ensureBoardProbe 被旧占位跳过、旧探测又被代际守卫丢弃——两头
+    // 落空，availability 停在 unknown 直到下次触发点
+    this.boardProbeInflight.clear()
     this.projects = []
     // 身份索引随连接拆除失效（design-project-identity：残留会让归一把 id 改写
     // 到已不存在的行——空 projects 重建即 null）
@@ -8219,7 +8223,11 @@ export class AppStore {
     if (this.boardProbeInflight.has(target.baseUrl)) return
     const p = this.runBoardProbe(target)
     this.boardProbeInflight.set(target.baseUrl, p)
-    void p.catch(() => {}).finally(() => this.boardProbeInflight.delete(target.baseUrl))
+    // 身份校验删除（评审二轮 #1）：同 baseUrl 并发探测时（teardown 清表后新探测
+    // 已入表、旧探测后到），旧探测的收尾不得删掉新探测的占位
+    void p.catch(() => {}).finally(() => {
+      if (this.boardProbeInflight.get(target.baseUrl) === p) this.boardProbeInflight.delete(target.baseUrl)
+    })
   }
 
   /**
