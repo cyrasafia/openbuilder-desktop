@@ -106,6 +106,52 @@ describe("sanitizeTabSession / sanitizeTabSessionMap", () => {
     expect(sanitizeTabSession({ tabs: [] })?.scopeActive).toEqual({})
   })
 
+  it("board 条目（design-board §2.4b）：合法 board 视图状态通过；坏状态省略字段、Tab 本体保留", () => {
+    const board = {
+      kind: "board",
+      key: "board:/repo",
+      projectId: "p",
+      directory: "/repo",
+      title: "",
+    }
+    // 合法：列表态 / 详情态两种 view 变体
+    const good = sanitizeTabSession({
+      tabs: [
+        { ...board, board: { filter: "all", view: { mode: "list", listScroll: 120 } } },
+        { ...board, key: "board:/wt", directory: "/wt", board: { filter: "open", view: { mode: "topic", topicID: "tp_1", topicScroll: 80 } } },
+      ],
+      scopeActive: {},
+    })
+    expect(good?.tabs[0]?.board).toEqual({ filter: "all", view: { mode: "list", listScroll: 120 } })
+    expect(good?.tabs[1]?.board).toEqual({ filter: "open", view: { mode: "topic", topicID: "tp_1", topicScroll: 80 } })
+    // 坏状态：filter 非法 / view 缺 mode / 滚动负数 / topicID 空 —— 字段省略，Tab 本体照常保留
+    const bad = sanitizeTabSession({
+      tabs: [
+        { ...board, key: "board:/r1", board: { filter: "x", view: { mode: "list", listScroll: 0 } } },
+        { ...board, key: "board:/r2", board: { filter: "open", view: { mode: "other" } } },
+        { ...board, key: "board:/r3", board: { filter: "open", view: { mode: "list", listScroll: -1 } } },
+        { ...board, key: "board:/r4", board: { filter: "open", view: { mode: "topic", topicID: "", topicScroll: 0 } } },
+        { ...board, key: "board:/r5", board: "junk" },
+        board, // 无 board 字段 = 省略
+      ],
+      scopeActive: {},
+    })
+    expect(bad?.tabs.map((t) => t.board ?? null)).toEqual([null, null, null, null, null, null])
+    expect(bad?.tabs.every((t) => t.kind === "board" && t.key.startsWith("board:"))).toBe(true)
+  })
+
+  it("deriveTabSession：board 条目经 resolveBoardView 携带视图状态，无则省略字段", () => {
+    const state = { filter: "open" as const, view: { mode: "list" as const, listScroll: 42 } }
+    const out = deriveTabSession(
+      [tab("board", "board:/repo"), tab("board", "board:/wt", "/wt")],
+      new Map(),
+      () => undefined,
+      (key) => (key === "board:/repo" ? state : undefined),
+    )
+    expect(out.tabs[0]?.board).toEqual(state)
+    expect(out.tabs[1]).not.toHaveProperty("board")
+  })
+
   it("结构非法 → null；map 整体坏切片丢弃", () => {
     expect(sanitizeTabSession(null)).toBeNull()
     expect(sanitizeTabSession({ scopeActive: {} })).toBeNull() // 缺 tabs 数组

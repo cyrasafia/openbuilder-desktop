@@ -3,6 +3,12 @@
  * 事件闸门、乐观消息、SSE 生命周期都在这里收敛。
  */
 import { RestClient, ApiError, isLocationNotFoundError } from "@shared/rest-client"
+import {
+  BoardRpc,
+  BoardUnavailableError,
+  type BoardAvailability,
+  type BoardTabState,
+} from "@shared/board-rpc"
 import type { ShellInfo, ShellOutput, V2ModelInfo } from "@shared/api-v2-types"
 import {
   archivedAtOf,
@@ -134,7 +140,7 @@ import type {
 } from "@shared/api-types"
 import { isSyntheticTextPart } from "@shared/api-types"
 
-export type TabKind = "chat" | "file" | "diff" | "terminal" | "browser"
+export type TabKind = "chat" | "file" | "diff" | "terminal" | "browser" | "board"
 
 /** diff 的来源类型（design-diff-view §2）：单 Tab 内 segment 切换 */
 export type DiffTabType = "round" | "uncommitted" | "branch"
@@ -518,6 +524,24 @@ export class AppStore {
   /** managed server 日志尾部 ring（design-managed-config §4）：chunk 原样累积，
    *  容量 300 超出丢头；disconnect 清空（重连/重启保留——同一条 server 生命线） */
   managedLogLines: string[] = []
+
+  // ---- 留言板（design-board）----
+  /** 可用性缓存（§2.3）：键 = 连接生效 baseUrl，内存不持久化（D10：卸载插件后
+   *  残留死磁贴的代价 > 每连接一发探测的成本）；unknown/无条目 = 按隐藏展示 */
+  boardAvailability: Record<string, BoardAvailability> = {}
+  /** board Tab 视图状态（§2.4b）：键 = TabEntity.key = `board:<directory>`。
+   *  关 Tab 不清（关闭栈恢复命中，S21）；teardown 清空（跨 profile 防串），
+   *  恢复路径从持久投影回填 */
+  boardViews: Record<string, BoardTabState> = {}
+  /** 连接级 board RPC 实例（D6：插件私约不进 rest-client；doConnect 成功段创建、
+   *  teardown 置 null。BoardView 直连轮询用——数据自治，store 不感知拉取） */
+  boardRpc: BoardRpc | null = null
+  /** 探测目标与缓存键同源（评审 #3）：doConnect 成功段取值——连接生效 baseUrl
+   *  （attach = profile.baseUrl；managed = managedStart 返回的生效地址，profile.baseUrl
+   *  对 managed 是占位/空值不能作键）+ 凭据；teardown 清空 */
+  private boardTarget: { baseUrl: string; username?: string; password?: string } | null = null
+  /** ensureBoardProbe 在途去重（同 baseUrl 合并——触发点连发不重复探测） */
+  private boardProbeInflight = new Map<string, Promise<void>>()
 
   // ---- 域数据 ----
   projects: Project[] = []
@@ -1132,6 +1156,12 @@ export class AppStore {
     this.sessionProfileKey = this.profileKey()
     // 生效凭据（managed 模式为主进程生成值）——后续 SSE 重建统一使用
     this.sseCreds = { username, password }
+    // 留言板探测触发点 1（design-board §2.3/D4）：连接生命周期挂点——生效 baseUrl
+    // 建连接级 RPC + 缓存键（managed 生效地址 ≠ profile.baseUrl 占位值，S17）；
+    // 探测一发纳入本段代际（越代放弃），fire-and-forget 不阻塞连接
+    this.boardTarget = { baseUrl, username, password }
+    this.boardRpc = new BoardRpc(this.boardTarget)
+    this.ensureBoardProbe()
 
     // 恢复期 guard 提前段位（review 2026-09-03，design-tab-session-restore §5 空 live
     // 守卫）：client 暴露后到恢复段结束前的网络窗口（发现/默认项目/快照拉取）内，
@@ -1329,6 +1359,12 @@ export class AppStore {
     this.pickerOpen = false
     this.client = null
     this.managedBaseUrl = null
+    // 留言板连接态随连接拆除（design-board §2.4）：RPC 实例与探测目标失效，
+    // 视图状态内存清空（持久投影切片保留——切回 profile 经 restoreTabSession
+    // 回填，S18；可用性缓存不清——按生效 baseUrl 跨连接复用，S6）
+    this.boardRpc = null
+    this.boardTarget = null
+    this.boardViews = {}
     this.projects = []
     // 身份索引随连接拆除失效（design-project-identity：残留会让归一把 id 改写
     // 到已不存在的行——空 projects 重建即 null）
@@ -3434,10 +3470,10 @@ export class AppStore {
       // 留着只会假亮；重开项目时 backfill 会按 server 权威重建
       this.dropPendingForDirectories(dirs)
     }
-    // 该项目的 chat/file/diff Tab 随之关闭（仅关 Tab，不归档——归档只发生在显式
-    // 关闭 Tab；file/diff 按 projectId 归属，否则成永久不可见的孤儿，2026-08-25 §18）
+    // 该项目的 chat/file/diff/board Tab 随之关闭（仅关 Tab，不归档——归档只发生在显式
+    // 关闭 Tab；file/diff/board 按 projectId 归属，否则成永久不可见的孤儿，2026-08-25 §18）
     for (const tab of [...this.tabs]) {
-      if (tab.kind === "file" || tab.kind === "diff" || tab.kind === "terminal" || tab.kind === "browser") {
+      if (tab.kind === "file" || tab.kind === "diff" || tab.kind === "terminal" || tab.kind === "browser" || tab.kind === "board") {
         if (tab.projectId === projectId) this.closeTab(tab.key)
         continue
       }
@@ -3643,16 +3679,23 @@ export class AppStore {
   private persistTabSession() {
     if (this.restoringTabs || this.client == null) return
     const key = this.profileKey()
-    this.tabSession[key] = deriveTabSession(this.tabs, this.scopeActiveKeys, (tabKey) => {
-      const viewId = this.browserViewIds.get(tabKey)
-      const url = viewId != null ? this.browserStates.get(viewId)?.url : undefined
-      // new:N 键兜底（review 2026-09-15）：双行目录（git worktree + global 同路径）
-      // 关一行时 disposeBrowserViewsInDirectory 全量 dispose 而关 Tab 按 projectId
-      // 过滤——另一行存活的 browser Tab 成僵尸（view 无、映射失）。键内标识非 URL，
-      // 无兜底则 url 字段省略、重启恢复回退导航字面量 "new:N"；此时当前页已不可
-      // 知，回落 about:blank（重启开空白 Tab，不导航垃圾地址）
-      return url || (tabKey.startsWith("browser:new:") ? "about:blank" : undefined)
-    })
+    this.tabSession[key] = deriveTabSession(
+      this.tabs,
+      this.scopeActiveKeys,
+      (tabKey) => {
+        const viewId = this.browserViewIds.get(tabKey)
+        const url = viewId != null ? this.browserStates.get(viewId)?.url : undefined
+        // new:N 键兜底（review 2026-09-15）：双行目录（git worktree + global 同路径）
+        // 关一行时 disposeBrowserViewsInDirectory 全量 dispose 而关 Tab 按 projectId
+        // 过滤——另一行存活的 browser Tab 成僵尸（view 无、映射失）。键内标识非 URL，
+        // 无兜底则 url 字段省略、重启恢复回退导航字面量 "new:N"；此时当前页已不可
+        // 知，回落 about:blank（重启开空白 Tab，不导航垃圾地址）
+        return url || (tabKey.startsWith("browser:new:") ? "about:blank" : undefined)
+      },
+      // board 视图状态随投影落盘（design-board §2.4b）：内存 boardViews 即时权威，
+      // 快照去重（字符串比较）落盘
+      (tabKey) => this.boardViews[tabKey],
+    )
     const snapshot = JSON.stringify(this.tabSession)
     if (snapshot === this.lastSessionSnapshot) return
     this.lastSessionSnapshot = snapshot
@@ -3722,6 +3765,18 @@ export class AppStore {
           title: "diff",
           directory: e.directory,
         })
+        return true
+      case "board":
+        this.tabs.push({
+          kind: "board",
+          key: e.key,
+          projectId: e.projectId,
+          title: e.title,
+          directory: e.directory,
+        })
+        // 视图状态回填（design-board §2.4b）：内存缺省才收——内存是运行期权威
+        // （本会话内已打开过 = 更新），切片是冷启动/切回时的状态源
+        if (e.board && !this.boardViews[e.key]) this.boardViews[e.key] = e.board
         return true
       case "terminal": {
         // pty 运行时播种（title 供展示；挂载即 connect-token + WS 全量回放）。
@@ -4538,11 +4593,12 @@ export class AppStore {
     this.killPtyInDirectory(directory)
     this.disposeBrowserViewsInDirectory(directory)
     // 显式关闭该目录全部 live Tab：订阅即将拆除，chat 的 session.deleted 事件
-    // 兜底存在窗口期（design-tab-memory §5）；file/diff 无事件兜底，随目录卸载
-    // （全 kind 作用域化，2026-08-25 §18），按 projectId 过滤
+    // 兜底存在窗口期（design-tab-memory §5）；file/diff/board 无事件兜底，随目录
+    // 卸载（全 kind 作用域化，2026-08-25 §18；board 为 file 同款普通作用域 Tab，
+    // design-board §2.4——漏关会成死目录孤儿 Tab），按 projectId 过滤
     for (const tab of [...this.tabs]) {
       if (
-        (tab.kind === "file" || tab.kind === "diff" || tab.kind === "terminal" || tab.kind === "browser") &&
+        (tab.kind === "file" || tab.kind === "diff" || tab.kind === "terminal" || tab.kind === "browser" || tab.kind === "board") &&
         tab.directory === directory &&
         tab.projectId === projectId
       ) {
@@ -8100,6 +8156,122 @@ export class AppStore {
     return this.tabs.find((t) => t.key === this.activeTabKey) ?? null
   }
 
+  // ============ 留言板（design-board） ============
+
+  /** 当前连接的可用性（BoardView 缺失态覆盖与设置引导区块的共同判据）：
+   *  无连接目标 = attach profile 回退键（断连后「重新检测」的缓存即时可见）或
+   *  unknown（按隐藏展示） */
+  get boardAvailabilityNow(): BoardAvailability {
+    const key = this.boardTarget?.baseUrl ?? this.attachProbeTarget()?.baseUrl
+    return (key != null ? this.boardAvailability[key] : undefined) ?? "unknown"
+  }
+
+  /** board Tab 视图状态读（BoardView 挂载初始化；§2.4b 四条恢复路径同一份状态源） */
+  boardViewFor(tabKey: string): BoardTabState | undefined {
+    return this.boardViews[tabKey]
+  }
+
+  /** board Tab 视图状态写（§2.4b：滚动节流与卸载回写共用）：写内存 + 会话层派生
+   *  （字符串快照去重落盘）。写入不 emit——视图状态不驱动他人渲染，高频滚动
+   *  不触发整树重渲染 */
+  setBoardView(tabKey: string, state: BoardTabState) {
+    this.boardViews[tabKey] = state
+    this.persistTabSession()
+  }
+
+  /**
+   * 打开（或激活）当前作用域的留言板 Tab（§2.4，普通作用域语义——file Tab 同款）：
+   * key `board:<directory>`、directory/projectId = 打开时作用域。同作用域按 key 去重
+   * （Tab 条不出两个看板）；跨作用域各自独立实例（浏览器多 Tab 同网址类比，D2）。
+   * 幂等：已有 `board:<directory>` 则仅激活。
+   */
+  openBoardTab() {
+    const directory = this.scopeDirectory()
+    const project = this.currentProject
+    if (!directory || !project) return
+    const key = `board:${directory}`
+    if (!this.tabs.some((t) => t.key === key)) {
+      this.tabs.push({
+        kind: "board",
+        key,
+        projectId: project.id,
+        // 展示标题经 displayTabTitle 固定文案映射（diff 先例），机器值不落 store
+        title: "",
+        directory,
+      })
+    }
+    this.activeTabKey = key
+    // 任意 kind 最后激活记录（design-tab-state-memory §2.1 挂点：开即激活）
+    this.recordScopeActive(directory, key)
+    this.emit()
+  }
+
+  /**
+   * 探测触发点 1（D4）：doConnect 成功段调用——触发点挂连接生命周期，不挂组件
+   * 挂载（N-1 教训）。幂等：缓存有确定性结论（available/unavailable）不重探
+   * （S6 切回走缓存）；同 baseUrl 在途合并；unknown/无缓存才真探。
+   */
+  ensureBoardProbe() {
+    const target = this.boardTarget
+    if (!target) return
+    const cached = this.boardAvailability[target.baseUrl]
+    if (cached === "available" || cached === "unavailable") return
+    if (this.boardProbeInflight.has(target.baseUrl)) return
+    const p = this.runBoardProbe(target)
+    this.boardProbeInflight.set(target.baseUrl, p)
+    void p.catch(() => {}).finally(() => this.boardProbeInflight.delete(target.baseUrl))
+  }
+
+  /**
+   * 探测触发点 2（D4）：强制重探（不查缓存）——设置「重新检测」/缺失态恢复按钮。
+   * 覆盖「运行中装插件」与热加载安装窗口（L-1 自愈路径）。无连接目标时回落
+   * attach profile 直探（managed 占位地址不可探，探测目标与缓存键同源原则不破）。
+   */
+  probeBoard(): Promise<void> {
+    const target = this.boardTarget ?? this.attachProbeTarget()
+    if (!target) return Promise.resolve()
+    return this.runBoardProbe(target)
+  }
+
+  /** 断连态的 attach 直探目标（managed 占位 baseUrl 不可探返回 null）——
+   *  probeBoard 回退与 boardAvailabilityNow 显示键共用，键同源不串 */
+  private attachProbeTarget(): { baseUrl: string; username?: string; password?: string } | null {
+    const p = this.activeProfile
+    return p && p.mode === "attach"
+      ? { baseUrl: p.baseUrl, username: p.username, password: p.password }
+      : null
+  }
+
+  /** 探测执行（结果归类 + 代际守卫）：200 → available；缺失信号 → unavailable；
+   *  网络失败 → unknown（不写死结论，下次触发点自动重探，§2.3）。越代放弃 */
+  private async runBoardProbe(target: { baseUrl: string; username?: string; password?: string }) {
+    const epoch = this.connectEpoch
+    const rpc = new BoardRpc(target)
+    let next: BoardAvailability
+    try {
+      await rpc.probe()
+      next = "available"
+    } catch (e) {
+      next = e instanceof BoardUnavailableError ? "unavailable" : "unknown"
+    }
+    if (epoch !== this.connectEpoch) return
+    this.boardAvailability[target.baseUrl] = next
+    this.emit()
+  }
+
+  /**
+   * 运行中插件缺失收敛（§2.5，D11）：页内请求撞缺失信号 → 置缓存 + 广播。
+   * **不关 Tab**——插件消失是环境变化不是用户动作，各实例按
+   * boardAvailabilityNow 切「插件缺失态」覆盖，轮询随 availability 依赖停表，
+   * 视图状态原地保留（重探翻 available 原地恢复）。
+   */
+  markBoardUnavailable() {
+    const key = this.boardTarget?.baseUrl
+    if (key == null || this.boardAvailability[key] === "unavailable") return
+    this.boardAvailability[key] = "unavailable"
+    this.emit()
+  }
+
   // ============ 快捷键（design-keyboard-shortcuts） ============
 
   private pushClosedTab(tab: TabEntity) {
@@ -8144,6 +8316,13 @@ export class AppStore {
       }
       if (entry.kind === "diff") {
         this.openDiffTab()
+        return
+      }
+      if (entry.kind === "board") {
+        // 恢复 = 开/激活当前作用域实例（key 含 directory；作用域内恢复条目 directory
+        // 已 = 当前作用域，openBoardTab 按当前作用域铸键命中同键）。视图状态按
+        // boardViews 命中（§2.4b——关闭不清视图状态，S21）
+        this.openBoardTab()
         return
       }
       if (entry.kind === "terminal") {

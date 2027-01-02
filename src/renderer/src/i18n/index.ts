@@ -393,6 +393,29 @@ const zh = {
   bgCmdOutputTailOnly: "仅展示尾部 1MB，已省略前 {bytes} 字节",
   bgCmdOutputDiscarded: "命令已停止，输出已丢弃",
   bgCmdOutputGone: "输出不再可用（服务器已重启或过期清理）",
+  // 留言板（design-board）
+  boardTitle: "留言板",
+  boardFilterOpen: "开放",
+  boardFilterClosed: "已关闭",
+  boardFilterAll: "全部",
+  boardRefresh: "刷新",
+  boardEmpty: "看板还没有主题",
+  boardBack: "返回",
+  boardPostCount: "{count} 帖",
+  boardCreatedAt: "创建于 {time}",
+  boardNoPosts: "还没有帖子",
+  boardAuthorHuman: "人",
+  boardKindNote: "备注",
+  boardKindQuestion: "提问",
+  boardKindResult: "结果",
+  boardKindDecision: "决定",
+  boardKindTask: "任务",
+  boardUnavailable: "留言板插件不可用或未安装",
+  boardInstallHint:
+    "在全局 ~/.config/opencode/opencode.jsonc 的 plugins 数组注册 opencode-collab 插件（详见其仓库 README），装好后点「重新检测」。",
+  boardOpenGitHub: "打开 GitHub 项目",
+  boardRecheck: "重新检测",
+  boardIntro: "留言板：服务上所有会话共享的主题看板，会话间协调的通道。安装 opencode-collab 插件后可用。",
 }
 
 const en: typeof zh = {
@@ -742,6 +765,30 @@ const en: typeof zh = {
   bgCmdOutputTailOnly: "Showing last 1MB; earlier {bytes} bytes omitted",
   bgCmdOutputDiscarded: "Command was stopped; output discarded",
   bgCmdOutputGone: "Output no longer available (server restarted or expired)",
+  // Board (design-board)
+  boardTitle: "Board",
+  boardFilterOpen: "Open",
+  boardFilterClosed: "Closed",
+  boardFilterAll: "All",
+  boardRefresh: "Refresh",
+  boardEmpty: "No topics on the board yet",
+  boardBack: "Back",
+  boardPostCount: "{count} posts",
+  boardCreatedAt: "Created {time}",
+  boardNoPosts: "No posts yet",
+  boardAuthorHuman: "Human",
+  boardKindNote: "note",
+  boardKindQuestion: "question",
+  boardKindResult: "result",
+  boardKindDecision: "decision",
+  boardKindTask: "task",
+  boardUnavailable: "Board plugin unavailable or not installed",
+  boardInstallHint:
+    "Register the opencode-collab plugin in the plugins array of ~/.config/opencode/opencode.jsonc (see its repo README), then hit Re-check.",
+  boardOpenGitHub: "Open GitHub project",
+  boardRecheck: "Re-check",
+  boardIntro:
+    "Board: a topic board shared by all sessions on this server — the channel for cross-session coordination. Requires the opencode-collab plugin.",
 }
 
 export type MessageKey = keyof typeof zh

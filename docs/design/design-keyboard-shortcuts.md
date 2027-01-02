@@ -45,6 +45,7 @@
 | Ctrl+Shift+T | 恢复当前作用域内上一个关闭的 Tab（§2 关闭栈；不跨项目/worktree——2026-10-12 修订） |
 | **F5（仅非 mac，2026-09-19 增）** | 刷新激活浏览器 Tab（与浏览器 Tab 工具条刷新钮同路径：`browserViewIdFor` → `browserReload`）；仅 browser kind 动作，其余视图/无 viewId 放行（未映射组合语义）；**页面 F5 语义（review 2026-09-19 澄清）**：按键不吞、页面仍收到 F5，但应用侧刷新无条件触发——页面 `preventDefault` 无法抑制（before-input-event 转发/分发先于页面意愿可知，与 Chrome 页面可拦 F5 相反，接受的取舍）；**overlay 遮挡时仅消费不动作**（§1.2 闸门）；无修饰键限定——Ctrl+F5 硬刷新 / Shift+F5 不做（Keep Lean）；**mac 不绑**：⌘R 惯例且已可用——未消费的 ⌘R 回流 Electron 默认菜单 reload 加速键作用于聚焦 webContents（视图持焦刷视图、主窗持焦刷主窗 renderer）。浏览器视图持焦时经转发入同一分发（转发过滤扩裸 F5，非 mac；转发不消费按键，见 design-browser-tab §1.2）；主窗 renderer 持焦时 window keydown 入口 gate 对裸 F5 单键放行进分发 |
 | Ctrl+1 / Ctrl+2 / Ctrl+3（**仅引导页**，2026-09-06 增，§1.1） | 分别开 diff / 终端 / 网页 Tab（与引导页磁贴点击同路径、同禁用态）；Ctrl 按住期间磁贴右上角显示对应数字角标 |
+| Ctrl+4（**仅引导页**，2027-01-02 增，§1.1） | 开当前作用域留言板 Tab（design-board §2.6；与磁贴点击同路径，幂等）；**available 门控**——插件不可用/未知时磁贴不渲染、快捷键不动作（S15）；角标同机制 |
 | Ctrl+N / Ctrl+A / Ctrl+Y（**仅会话页授权卡**，2026-09-28 增，§1.1b） | 拒绝 / 总是允许 / 允许一次（与卡片按钮同路径同禁用态；**卡存在且展开期间三键焦点无关恒为卡动作**——2026-10-07 修订撤销 A/Y 文本域让行，§1.1b）；Ctrl 按住期间按钮显示键位角标 |
 | Ctrl+1..9 / Ctrl+0 / Ctrl+Enter（**仅会话页问题卡**，2026-09-28 增，§1.1b） | 切换选中选项 / 拒绝 / 下一步（末步提交）；角标同上（Enter 显示 "↵"） |
 | Ctrl+Tab / Ctrl+PageDown | 下一个可见 Tab（作用域内循环；Shift 反转方向；**仅非 macOS**）。终端聚焦时 Ctrl+Tab 亦生效（2026-09-10 修订，见 §5 终端注）；Ctrl+PgUp/PgDn 在终端内仍归 pty |
@@ -64,9 +65,9 @@
 ### 1.1 引导页磁贴快捷键（2026-09-06 增）
 
 - **作用域 = 引导页存活期**：监听（window keydown/keyup/blur）挂 `GuidePage` 组件内，随页面挂载/卸载——**不经全局 `useShortcuts` 分发**（Ctrl+数字对全局仍是未映射组合，§5"跳 Tab 不做"决策不变；此为引导页局部开入口动作，非按序号切 Tab）
-- **动作与磁贴一致**：Ctrl+1 → `openDiffTab()`、Ctrl+2 → `openTerminalTab()`、Ctrl+3 → `openNewBrowserTab()`（每次新开空白网页 Tab，不去重——2026-09-15 修订，原 `openBrowserTab("about:blank")` 复用首 Tab 见 design-browser-tab §1.3），与磁贴点击同路径、**同禁用态**（无 activeProfile 时 2/3 不动作；browser shim 平台 3 不动作）
+- **动作与磁贴一致**：Ctrl+1 → `openDiffTab()`、Ctrl+2 → `openTerminalTab()`、Ctrl+3 → `openNewBrowserTab()`（每次新开空白网页 Tab，不去重——2026-09-15 修订，原 `openBrowserTab("about:blank")` 复用首 Tab 见 design-browser-tab §1.3），与磁贴点击同路径、**同禁用态**（无 activeProfile 时 2/3 不动作；browser shim 平台 3 不动作）。**2027-01-02 增 Ctrl+4 → `openBoardTab()`**（design-board §2.6）：开/激活当前作用域留言板 Tab（幂等）；门控 = `boardAvailabilityNow === "available"`（磁贴 available 时才渲染，unavailable/unknown 快捷键同样不动作，S15）
 - **角标提示**：Ctrl（或 macOS Cmd，metaKey 等价惯例）按住期间三个磁贴右上角显示数字角标（`.btn-tile-badge`）；禁用磁贴不显示（快捷键同样不动作）。keyup Control/Meta 或窗口失焦清（失焦后 keyup 不再派发，不清会残留）。**按住态跟踪在模块级单例**（`ctrl-held.ts` 的 `useCtrlHeld`，2026-09-06 修复）：Ctrl+T 开引导页时页面在 keydown **之后**才挂载，按住的修饰键不再派发 keydown（无自动重复），组件内监听拿不到"已按住"初始态、角标不显示——跟踪器监听随模块加载常驻（keydown 用 capture，先于内层消费方，保持物理按住语义），`useCtrlHeld` 挂载时 lazy 读初始值 + 订阅后续变化
-- **守卫**：`isComposing` 不触发（fcitx5）；已 preventDefault 的事件不处理（同全局 useShortcuts 约定，防未来内层组件消费后双触发）；Shift/Alt 组合不触发；`repeat` 不触发（终端每次调用新建 pty，按住不放不得连开）；按 code `Digit1/2/3` 匹配（布局无关）；消费即 preventDefault
+- **守卫**：`isComposing` 不触发（fcitx5）；已 preventDefault 的事件不处理（同全局 useShortcuts 约定，防未来内层组件消费后双触发）；Shift/Alt 组合不触发；`repeat` 不触发（终端每次调用新建 pty，按住不放不得连开）；按 code `Digit1/2/3/4` 匹配（布局无关）；消费即 preventDefault
 - **键冲突核查**：Chromium 对 renderer 未消费的 Ctrl+数字无默认行为（Linux 桌面快捷键是合成器层，应用收不到不构成劫持）；输入区聚焦时 Ctrl+数字无文本语义，劫持无损
 
 ### 1.1b 会话页待处理卡片快捷键（2026-09-28 增）

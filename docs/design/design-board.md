@@ -102,7 +102,7 @@ board RPC 通用约定：请求体包一层 `{"input":{...}}`；成功 200 `{"ou
 | `BoardRpc` | `src/shared/board-rpc.ts` | list / read / probe 三方法；解析 `{"input":{}}`/`{"output":{}}` 信封；把插件缺失信号（双信号，§1.2）翻译为类型化 `BoardUnavailableError`；not_found/closed 翻译为带 `type` 的业务错误。认证头复用 `basicAuthHeader`（需先在
 rest-client 加导出）、错误分类复用 `classifyFetchError`（§2.1 第 3 点） |
 | board 类型 | `src/shared/board-rpc.ts` | `BoardTopic` / `BoardPost` / `BoardTopicDetail` / `BoardAvailability`（手写模型，不进 api-v2-types——插件数据非官方契约） |
-| AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 广播，**不关 Tab**——实例切缺失态，§2.5）/ `openBoardTab(directory, projectId)`（开当前作用域实例 + 激活，幂等：已有 `board:<directory>` 则激活） |
+| AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 广播，**不关 Tab**——实例切缺失态，§2.5）/ `openBoardTab()`（开当前作用域实例 + 激活，幂等：已有 `board:<directory>` 则激活；**零参**——directory/projectId 内部按当前作用域取值，openDiffTab 同 idiom，2027-01-02 实施修订） |
 | Tab 状态层 | `app-store.ts` + `src/shared/tab-session.ts` | `boardViews`（`Record<key, BoardTabState>`，内存，§2.4b）+ `TabKind` 与 `PersistedTabKind` 同步增 `"board"`（两处同构五元联合）——Tab 本体与视图状态进持久投影（投影形状需扩字段，见 §2.4b），冷启动/重连恢复 |
 | `BoardView` | `src/renderer/src/components/board-view.tsx` | Tab 内容组件：列表态（筛选 + 主题卡片 + 刷新）/ 详情态（主题头 + 帖子流 + 返回 + 刷新）+ 轮询 + 空错态；卸载时视图状态写回 store，挂载时恢复（§2.4b） |
 | Tab 条接线 | `src/renderer/src/components/workspace.tsx` | **零豁免**（directory 正常过滤）；`displayTabTitle` 固定文案、active 分发渲染加 `board` 分支、Tab 图标 lucide `MessagesSquare` |
@@ -187,7 +187,10 @@ interface BoardTabState {
 - **恢复时机全覆盖**：切走再切回（组件卸载/重挂载）、切作用域隐藏/恢复、关闭栈
   Ctrl+Shift+T 恢复、冷启动/重连持久恢复——四条路径同一份状态源，无各自解读。
 - **写入时机**：BoardView 卸载（cleanup）时把 `filter/view/滚动位置` 写回 store；
-  滚动位置在 scroll 事件节流更新（对齐既有 reading-anchor 做法）。
+  滚动位置在 scroll 事件节流更新（对齐既有 reading-anchor 做法）。**实施修订
+  （2027-01-02）**：视图/筛选切换即时写回（不只卸载时）——否则「筛选变更 → 立即
+  切 profile」窗口内 teardown 的卸载回写因 client 已 null 而 persist 跳过，变更丢失；
+  即时写使持久切片在任何 teardown/重启窗口都保持最新，滚动增量仍由节流兜底。
 - **数据陈旧无害**：恢复的 `topicID` 若已不存在（主题被删——看板无删除 API，理论
   不发生）或滚动越界（帖子变少），落回列表态顶部——状态是「尽力恢复」语义，不是
   契约。
@@ -255,8 +258,11 @@ interface BoardTabState {
 - Tab 切走组件卸载 → effect cleanup `clearInterval` 停表（React 不自动清 interval，
   漏写 cleanup = 卸载后闭包空转发请求；这是唯一清理面，无 store 侧/生命周期钩子）。
 - 竞态守卫：请求序号（seq），旧响应后到不覆盖新快照（手动刷新/筛选切换/轮询并发）。
-- 轮询撞插件缺失信号走 §2.5 收敛链；撞网络错误**不置错误态**（保留旧数据 + 静默，
-  下一 tick 自愈——轮询失败与用户主动刷新失败分开处理，后者才上错误态）。
+- 轮询撞插件缺失信号走 §2.5 收敛链；撞网络错误**不上错误态**（保留旧数据 + 静默，
+  下一 tick 自愈——轮询失败与用户主动刷新失败分开处理，后者才上错误态）。**实施
+  修订（2027-01-02）**：「保留旧数据」的前提是有旧数据——无数据可保（首拉/恢复
+  加载仍在途，列表/详情为 null）时静默会永挂加载态，此时上错误态；有数据后恢复
+  纯静默语义
 
 **引导页磁贴**：
 
@@ -267,8 +273,9 @@ interface BoardTabState {
 - Ctrl+4 快捷键（磁贴体系同款：**监听在 GuidePage 内**，与 Ctrl+1/2/3 同位置——
   `shortcuts.ts` 只有全局分发与设置页清单，不涉及；仅引导页存活期生效、Ctrl 按住
   角标经 `ctrl-held.ts` 模块级单例自动继承、unavailable 同禁用态无效果）。
-- 点击 → `store.openBoardTab(当前作用域)`（幂等：该作用域已有 `board:<directory>`
-  实例则激活，跨作用域不互抢——A 作用域实例原地保留，含视图状态）。
+- 点击 → `store.openBoardTab()`（开**当前作用域**实例，幂等：该作用域已有
+  `board:<directory>` 实例则激活，跨作用域不互抢——A 作用域实例原地保留，含视图
+  状态）。
 
 **设置引导区块**（连接页签服务器列表下方，条件渲染 `availability !== "available"`）：
 
@@ -277,6 +284,10 @@ interface BoardTabState {
   按钮（`probeBoard()`，在途 LoaderCircle 转圈；翻 available 后区块自然消失、磁贴
   出现）。
 - available 时整个区块不渲染（D4 同款：已安装零痕迹）。
+- **无连接边界（2027-01-02 实现评审 #4 补）**：断连态区块照常渲染（availability
+  恒 unknown）。attach profile「重新检测」回落直探（`attachProbeTarget`）且
+  `boardAvailabilityNow` 同键显示——缓存即时可见（下次连接免探）；managed 无生效
+  地址不可探，重探按钮禁用（防「转圈一闪而过无效果」）。
 
 **l10n**：`boardTitle`、`boardFilter*`、`boardEmpty`、`boardRefresh`、`boardBack`、
 `boardIntro*`、`boardRecheck` 等，中英 catalog（英文重写不翻译，沿用 i18n 原则）。
@@ -471,3 +482,20 @@ closeTab directory 采样、managed 生效地址、代际守卫、磁贴监听�
 | 2 | §2.6 磁贴段 | 🟡 非阻塞 | 「磁贴区从 3 变 2/3 个」数字错误——现有三磁贴恒渲染（terminal/browser 禁用也渲染按钮）。修复：改「available 时 4 个、否则 3 个」 |
 | 3 | §2.2 Tab 状态层行 | nit | 只点名 `PersistedTabKind` 未提 `TabKind`（同构五元联合，两处都要扩）。修复：补齐并注明同构 |
 | 4 | §2.4b、D9 | nit | 「对齐 chat 滚动锚先例」低估改动面——chat 滚动锚是纯内存态，不进持久投影；board 并入持久投影 = 投影形状新增字段。修复：两处补改动面注记（超出 chat 先例，按新增字段处理） |
+
+### 6.5 实现评审（2027-01-02，reviewer 子会话，只读，审查未提交实现）
+
+总评：**无阻塞，修复后提交**。设计符合性逐条对照（D1–D11、S 表承重墙）全部 ✅
+（含修复项）；3 个应修 + 2 个建议，全部采纳修复：
+
+| # | 位置 | 优先级 | 问题与修复 |
+|---|---|---|---|
+| 1 | BoardView 轮询 pull finally | 🟡 应修 | `if (!stale && manual) setRefreshing(false)` 卡死：手动刷新在途时切视图/筛选 → cleanup 置 stale → 旧请求返回跳过清位 → 刷新按钮永久禁用转圈（已实证复现）。修复：`if (manual)`（卸载后 setState 是 React 18 no-op）+ 回归用例 |
+| 2 | teardown 清 boardViews × 卸载回写 | 🟡 应修 | teardown 同步清空后，React commit 才卸载 BoardView——cleanup 回写把旧 profile 视图状态写回内存，「内存缺省才收」回填 + doConnect 收尾 persist 使其串入新 profile 切片（同本地目录双 profile 撞键场景）。修复：writeViewState 加连接存活守卫——挂载期捕获 boardRpc 实例身份，比对失败（teardown 置 null / 新连接新实例）跳过写回；实例身份比代际更严，commit 延迟窗口也闭合 + 回归用例 |
+| 3 | removeWorktreeDirectory 关 Tab 清单 | 🟡 应修 | 漏 board——删除 worktree 留死目录孤儿 Tab（closeProject 已并、此处不对称）。修复：kind 清单补 board（file 同款理由，2026-08-25 §18） |
+| 4 | 设置引导区块无连接态 | 🟢 建议 | 断连时「重新检测」：managed 直接 no-op（转圈一闪而过）、attach 探测结果缓存后 `boardAvailabilityNow` 读 boardTarget（null）仍显示 unknown——无反馈。修复：getter 加 attach 回退键（缓存即时可见）+ managed 断连禁用按钮 + §2.6 补边界说明 |
+| 5 | 200 信封缺 output | 🟢 建议 | `output` 缺失静默返回 undefined → topics undefined → 永挂加载态且轮询不收敛。修复：`call` 成功路径 `output == null` 抛 `BoardRpcError("bad_envelope")` + 用例 |
+
+nit（测试覆盖缺口，记录不阻塞）：store 层 board 用例（openBoardTab 幂等/restoreSessionTab
+回填/worktree 删除）与 board-view 并发语义（seq 竞态 S9 / document.hidden S13）留待
+后续补——#1/#2 的关键回归已随修复落用例。

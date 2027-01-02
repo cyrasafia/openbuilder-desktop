@@ -125,8 +125,9 @@ export function classifyFetchError(e: unknown): ApiError {
 }
 
 /** Basic 头（UTF-8 字节 base64）：btoa 直拼对非 Latin1 密码（如中文）抛
- *  InvalidCharacterError；服务端按 UTF-8 解码凭据，此编码与其对齐（ASCII 两者逐字节一致） */
-function basicAuthHeader(username: string, password: string): string {
+ *  InvalidCharacterError；服务端按 UTF-8 解码凭据，此编码与其对齐（ASCII 两者逐字节一致）。
+ *  导出供 board-rpc 复用（design-board D6：纯函数不承载契约，消重复） */
+export function basicAuthHeader(username: string, password: string): string {
   const bytes = new TextEncoder().encode(`${username}:${password}`)
   let binary = ""
   for (const byte of bytes) binary += String.fromCharCode(byte)

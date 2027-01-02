@@ -5795,3 +5795,244 @@
   font-size: var(--text-sm);
   color: var(--on-surface-variant);
 }
+
+/* ---------- 留言板（design-board §2.6）----------
+ * 列表态（工具条 + 主题卡片）/ 详情态（主题头 + 帖子流）单 Tab 两级视图；
+ * 徽标低饱和中性样式，不引入新色 token。缺失态整页覆盖（§2.5）。 */
+.board-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  flex-shrink: 0;
+}
+
+.board-toolbar .ms-segmented {
+  margin-right: auto;
+}
+
+.board-refresh {
+  flex-shrink: 0;
+}
+
+.board-spinner {
+  color: var(--outline);
+  animation: typing-spin 1s linear infinite;
+}
+
+.board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 16px;
+}
+
+.board-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 0;
+  font-size: var(--text-sm);
+  color: var(--on-surface-variant);
+}
+
+/* 主题卡片：title + 状态标识（已关闭灰标）+ description 最多 2 行省略 +
+   帖数/最近活动元行；点击进详情态（页内切换，D8） */
+.board-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+  cursor: pointer;
+}
+
+.board-card:hover {
+  background: var(--surface-container);
+}
+
+.board-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.board-card-name {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-card-desc {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--on-surface-variant);
+  /* 最多 2 行省略（§2.6） */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.board-card-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-xs);
+  color: var(--outline);
+}
+
+/* 徽标：低饱和中性（kind）/ 灰（已关闭状态）/ 强调（人）——不引入新色 token */
+.board-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-chip, 999px);
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+  background: var(--surface-container-high);
+  border: 1px solid var(--outline-variant);
+}
+
+.board-badge-closed {
+  color: var(--outline);
+}
+
+.board-badge-human {
+  color: var(--primary);
+  background: var(--surface-container);
+}
+
+/* 详情态主题头（完整 description，不截行） */
+.board-topic-head {
+  padding: 4px 2px 12px;
+  border-bottom: 1px solid var(--outline-variant);
+  margin-bottom: 12px;
+}
+
+.board-topic-name {
+  font-size: var(--text-lg, 18px);
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.board-topic-desc {
+  margin-top: 6px;
+  font-size: var(--text-sm);
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+}
+
+.board-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 帖子流：时间序，头行（作者 + 徽标 + 相对时间）+ 正文 markdown */
+.board-post {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-container-lowest, transparent);
+  border: 1px solid var(--outline-variant);
+}
+
+.board-post-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.board-post-author {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.board-post-time {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--outline);
+}
+
+.board-post-body {
+  font-size: var(--text-sm);
+  color: var(--on-surface);
+  overflow-wrap: break-word;
+}
+
+/* 缺失态（§2.5）：整页覆盖——原因 + 安装引导 + GitHub + 重新检测 */
+.board-missing {
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--on-surface-variant);
+}
+
+.board-missing-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.board-missing-hint {
+  max-width: 480px;
+  font-size: var(--text-sm);
+}
+
+.board-missing-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* 设置连接页签引导区块（§2.6）：服务器列表下方，条件渲染 ≠ available */
+.board-guide {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+}
+
+.board-guide-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--on-surface-variant);
+}
+
+.board-guide-link {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}

@@ -5,12 +5,15 @@
  * 全局混排顺序 + 各作用域最后激活，chat 条目仅作顺序标记。
  */
 
-export type PersistedTabKind = "chat" | "file" | "diff" | "terminal" | "browser"
+import type { BoardTabState } from "./board-rpc"
+
+export type PersistedTabKind = "chat" | "file" | "diff" | "terminal" | "browser" | "board"
 
 export interface PersistedTab {
   kind: PersistedTabKind
   /** 与 TabEntity.key 同构：chat:sid / file:path / diff\0dir / terminal:ptyId /
-   *  browser:url（新开空白 Tab 为 browser:new:N，url 恒落盘——见 design-browser-tab §1.3） */
+   *  browser:url（新开空白 Tab 为 browser:new:N，url 恒落盘——见 design-browser-tab §1.3）/
+   *  board:dir（design-board §2.4） */
   key: string
   projectId: string
   directory: string
@@ -18,6 +21,10 @@ export interface PersistedTab {
   /** browser 专用：持久化时的当前页 URL（key 恒为初始 URL，导航后两者不同；
    *  等于初始 URL 时省略） */
   url?: string
+  /** board 专用（design-board §2.4b）：Tab 实例视图状态（筛选 + 列表/详情 + 滚动），
+   *  冷启动恢复。首个并入持久投影的视图状态字段——chat 滚动锚先例是纯内存态，
+   *  不进持久投影（改动面注记：按新增字段处理，勿按「照抄既有位」估工作量） */
+  board?: BoardTabState
 }
 
 export interface TabSessionState {
@@ -34,6 +41,7 @@ const KEY_PREFIX: Record<PersistedTabKind, string> = {
   diff: "diff\0",
   terminal: "terminal:",
   browser: "browser:",
+  board: "board:",
 }
 
 /** 派生输入的最小 Tab 形状（结构性兼容 TabEntity，避免反向依赖 store 层） */
@@ -48,11 +56,13 @@ export interface SessionTabSource {
 /**
  * live tabs + scopeActive → 会话投影（§5 挂点的派生核心）。browser 条目经
  * resolveBrowserUrl 取当前页 URL（main 推送态），与初始 URL 相同则省略 url 字段。
+ * board 条目经 resolveBoardView 取实例视图状态（design-board §2.4b），无则省略 board 字段。
  */
 export function deriveTabSession(
   tabs: SessionTabSource[],
   scopeActive: Map<string, string | null>,
   resolveBrowserUrl: (tabKey: string) => string | undefined,
+  resolveBoardView?: (tabKey: string) => BoardTabState | undefined,
 ): TabSessionState {
   return {
     tabs: tabs.map((t) => {
@@ -67,6 +77,10 @@ export function deriveTabSession(
         const initial = t.key.slice("browser:".length)
         const url = resolveBrowserUrl(t.key)
         if (url && url !== initial) return { ...base, url }
+      }
+      if (t.kind === "board") {
+        const board = resolveBoardView?.(t.key)
+        if (board) return { ...base, board }
       }
       return base
     }),
@@ -95,6 +109,31 @@ export function orderTabsByTemplate<T extends { key: string }>(live: T[], templa
   return ordered
 }
 
+/** board 视图状态校验（design-board §2.4b）：结构非法 → null（省略字段，
+ *  Tab 本体照常恢复——视图状态是尽力恢复语义，不是契约） */
+function sanitizeBoardTabState(raw: unknown): BoardTabState | null {
+  if (typeof raw !== "object" || raw === null) return null
+  const o = raw as Record<string, unknown>
+  const filter = o.filter
+  if (filter !== "open" && filter !== "closed" && filter !== "all") return null
+  const v = o.view
+  if (typeof v !== "object" || v === null) return null
+  const view = v as Record<string, unknown>
+  if (view.mode === "list") {
+    const s = view.listScroll
+    if (typeof s !== "number" || !Number.isFinite(s) || s < 0) return null
+    return { filter, view: { mode: "list", listScroll: s } }
+  }
+  if (view.mode === "topic") {
+    const id = view.topicID
+    const s = view.topicScroll
+    if (typeof id !== "string" || !id) return null
+    if (typeof s !== "number" || !Number.isFinite(s) || s < 0) return null
+    return { filter, view: { mode: "topic", topicID: id, topicScroll: s } }
+  }
+  return null
+}
+
 function sanitizeTabEntry(raw: unknown, seen: Set<string>): PersistedTab | null {
   if (typeof raw !== "object" || raw === null) return null
   const e = raw as Record<string, unknown>
@@ -113,6 +152,7 @@ function sanitizeTabEntry(raw: unknown, seen: Set<string>): PersistedTab | null 
   const url = e.url
   if (url !== undefined && (typeof url !== "string" || !url)) return null
   seen.add(key)
+  const board = sanitizeBoardTabState(e.board)
   return {
     kind: kind as PersistedTabKind,
     key,
@@ -120,6 +160,7 @@ function sanitizeTabEntry(raw: unknown, seen: Set<string>): PersistedTab | null 
     directory: e.directory,
     title: e.title,
     ...(typeof url === "string" ? { url } : {}),
+    ...(board ? { board } : {}),
   }
 }
 

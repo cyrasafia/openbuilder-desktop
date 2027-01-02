@@ -33,6 +33,7 @@ import {
   ListTree,
   LoaderCircle,
   Maximize2,
+  MessagesSquare,
   Plus,
   Rocket,
   RotateCcw,
@@ -43,6 +44,7 @@ import {
 import { useI18n, useStore } from "../app"
 import { format, relativeTime } from "../i18n"
 import type { Catalog } from "../i18n"
+import { BoardView } from "./board-view"
 import { filterRevertedEntries, type ChatEntry } from "@shared/message-merge"
 import { extractErrorMessage, extractRetryMessage, isAbortError } from "@shared/message-error"
 import { fileUrlOf } from "@shared/file-url"
@@ -113,14 +115,17 @@ const TABBAR_CHROME_W = 72
 
 type StoreLike = ReturnType<typeof useStore>
 
-/** Tab 展示标题（Tab 条与溢出菜单共用单一来源）：diff 固定文案、浏览器欢迎页
- *  态本地化（store title 保持机器值，仅展示层映射）、其余 title 回退「未命名」 */
+/** Tab 展示标题（Tab 条与溢出菜单共用单一来源）：diff/board 固定文案（机器值不落
+ *  store，i18n 映射）、浏览器欢迎页态本地化（store title 保持机器值，仅展示层映射）、
+ *  其余 title 回退「未命名」 */
 function displayTabTitle(tab: TabEntity, store: StoreLike, t: Catalog): string {
   return tab.kind === "diff"
     ? t.diffTitle
-    : tab.kind === "browser" && store.isBrowserWelcome(tab.key)
-      ? t.browserWelcomeTitle
-      : tab.title || t.untitled
+    : tab.kind === "board"
+      ? t.boardTitle
+      : tab.kind === "browser" && store.isBrowserWelcome(tab.key)
+        ? t.browserWelcomeTitle
+        : tab.title || t.untitled
 }
 
 /** 会话状态点（Tab 条与溢出菜单共用）：dotStateFor 直返——session-* 类映射收拢
@@ -671,6 +676,10 @@ export function Workspace() {
         {active?.kind === "terminal" && (
           /* key 隔离：pty Tab 切换时重挂载（WS 卸载重连 + cursor replay） */
           <TerminalView key={active.key} ptyID={active.key.slice("terminal:".length)} />
+        )}
+        {active?.kind === "board" && (
+          /* key 隔离：board Tab 切换时重挂载（轮询重启 + 视图状态恢复，§2.4b） */
+          <BoardView key={active.key} directory={active.key.slice("board:".length)} />
         )}
         {active?.kind === "browser" &&
           (() => {
@@ -1315,6 +1324,11 @@ function GuidePage() {
       ) {
         e.preventDefault()
         void store.openNewBrowserTab()
+      } else if (e.code === "Digit4" && store.boardAvailabilityNow === "available") {
+        // 留言板（design-board §2.6）：磁贴 available 时才渲染，快捷键同门控——
+        // unavailable/unknown 无效果（S15）
+        e.preventDefault()
+        store.openBoardTab()
       }
     }
     window.addEventListener("keydown", onKeyDown)
@@ -1691,6 +1705,21 @@ function GuidePage() {
               <Globe size={20} aria-hidden />
               <span className="btn-tile-label">{t.openBrowser}</span>
             </button>
+            {/* 第四磁贴「留言板」（design-board §2.6）：available 时才渲染——
+                unavailable/unknown 不渲染（最小打扰，对齐移动端 D4「不占 Tab」）；
+                现有三磁贴恒渲染（禁用时也渲染按钮），磁贴区数量 available 时 4 个、
+                否则 3 个，布局自适应 */}
+            {store.boardAvailabilityNow === "available" && (
+              <button type="button" className="btn-tile" onClick={() => store.openBoardTab()}>
+                {ctrlHeld && (
+                  <span className="btn-tile-badge" aria-hidden>
+                    4
+                  </span>
+                )}
+                <MessagesSquare size={20} aria-hidden />
+                <span className="btn-tile-label">{t.boardTitle}</span>
+              </button>
+            )}
           </div>
         </div>
         {/* 存档区：随页面向下扩展，不挤占上方 */}

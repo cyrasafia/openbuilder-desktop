@@ -4,6 +4,7 @@ import { useI18n, useStore } from "../app"
 import type { BinaryCandidate, ConnectionProfile, ManagedNotice, ServerCandidate } from "@shared/ipc"
 import { MIN_SERVER_VERSION_V2 } from "@shared/semver"
 import { RestClient } from "@shared/rest-client"
+import { BOARD_REPO_URL } from "@shared/board-rpc"
 import type { ModelInfo } from "@shared/api-types"
 import type { V2Connection, V2IntegrationInfo } from "@shared/api-v2-types"
 import { isModelDisabled } from "@shared/model-catalog"
@@ -432,6 +433,19 @@ function ConnectionSettings({
     void navigator.clipboard?.writeText(store.managedLogLines.join(""))?.catch(() => {})
   }
 
+  // 留言板被动引导区块（design-board §2.6）：availability ≠ available 时渲染——
+  // 未安装时不占 Tab 不弹窗，仅此处被动发现入口；「重新检测」强制重探
+  // （probeBoard 不查缓存），翻 available 后区块自然消失、磁贴出现（S11）
+  const [boardRechecking, setBoardRechecking] = useState(false)
+  const recheckBoard = async () => {
+    setBoardRechecking(true)
+    try {
+      await store.probeBoard()
+    } finally {
+      setBoardRechecking(false)
+    }
+  }
+
   return (
     <div className="settings-connection">
       {store.serverVersionWarning && (
@@ -478,6 +492,31 @@ function ConnectionSettings({
           {t.addProfile}
         </button>
       </div>
+      {store.boardAvailabilityNow !== "available" && (
+        <div className="board-guide">
+          <div className="board-guide-text">
+            <span>{t.boardIntro}</span>
+            <button
+              type="button"
+              className="board-guide-link"
+              onClick={() => void window.desktop.shellOpenExternal(BOARD_REPO_URL)}
+            >
+              {t.boardOpenGitHub}
+            </button>
+          </div>
+          {/* managed + 断连：探测目标不可得（占位 baseUrl），禁用防「转圈一闪而过无
+              效果」；attach 断连可回落直探（boardAvailabilityNow 同键显示） */}
+          <button
+            type="button"
+            className="btn-tonal"
+            disabled={boardRechecking || (activeManaged && store.boardRpc == null)}
+            onClick={() => void recheckBoard()}
+          >
+            {boardRechecking && <LoaderCircle className="board-spinner" size={14} aria-hidden />}
+            {t.boardRecheck}
+          </button>
+        </div>
+      )}
       {activeManaged && (
         <div className="server-log-section">
           <div className="scan-section-title">
