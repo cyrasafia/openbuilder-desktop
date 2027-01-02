@@ -85,9 +85,10 @@ board RPC 通用约定：请求体包一层 `{"input":{...}}`；成功 200 `{"ou
    最高频的新建会话路径被低频入口阻断）、关闭回退/关闭栈/恢复的全套特判。
 3. **插件 RPC 不进 spec 对齐的 client**：`rest-client.ts` 对齐官方 v2 契约（pin 审计
    基线），board RPC 是插件私约，独立 `src/shared/board-rpc.ts` 直连 fetch。认证参数
-   与 RestClientOptions 同构；认证头**复用** rest-client 的 `basicAuthHeader`（非
-   Latin1 密码安全编码——`btoa` 直拼对中文密码抛 `InvalidCharacterError`）、错误分类
-   复用 `classifyFetchError`（timeout/network 纯函数，不涉契约审计面，见 D6）。
+   与 RestClientOptions 同构；认证头**复用** rest-client 的 `basicAuthHeader`（现为
+   模块私有，实施时先加 `export`；非 Latin1 密码安全编码——`btoa` 直拼对中文密码抛
+   `InvalidCharacterError`）、错误分类复用 `classifyFetchError`（已导出；timeout/
+   network 纯函数，不涉契约审计面，见 D6）。
 4. **激活期间轮询 + 卸载即停**（D5，与移动端 D3 分歧，理由见决策表）：桌面端工作区
    仅渲染激活 Tab 内容，切走 board Tab 组件卸载、轮询随之停止——清理面仅 effect
    cleanup 一处（`clearInterval`，React 不自动清 interval），无 store 侧/生命周期钩子
@@ -98,10 +99,11 @@ board RPC 通用约定：请求体包一层 `{"input":{...}}`；成功 200 `{"ou
 
 | 角色 | 位置 | 职责 |
 |---|---|---|
-| `BoardRpc` | `src/shared/board-rpc.ts` | list / read / probe 三方法；解析 `{"input":{}}`/`{"output":{}}` 信封；把插件缺失信号（双信号，§1.2）翻译为类型化 `BoardUnavailableError`；not_found/closed 翻译为带 `type` 的业务错误。认证头复用 `basicAuthHeader`、错误分类复用 `classifyFetchError`（§2.1 第 3 点） |
+| `BoardRpc` | `src/shared/board-rpc.ts` | list / read / probe 三方法；解析 `{"input":{}}`/`{"output":{}}` 信封；把插件缺失信号（双信号，§1.2）翻译为类型化 `BoardUnavailableError`；not_found/closed 翻译为带 `type` 的业务错误。认证头复用 `basicAuthHeader`（需先在
+rest-client 加导出）、错误分类复用 `classifyFetchError`（§2.1 第 3 点） |
 | board 类型 | `src/shared/board-rpc.ts` | `BoardTopic` / `BoardPost` / `BoardTopicDetail` / `BoardAvailability`（手写模型，不进 api-v2-types——插件数据非官方契约） |
 | AppStore 扩展 | `src/renderer/src/store/app-store.ts` | `boardAvailability`（`Record<生效 baseUrl, 三态>`，内存）、`ensureBoardProbe()`（幂等）/ `probeBoard()`（强制）/ `markBoardUnavailable()`（运行中收敛：置态 + 广播，**不关 Tab**——实例切缺失态，§2.5）/ `openBoardTab(directory, projectId)`（开当前作用域实例 + 激活，幂等：已有 `board:<directory>` 则激活） |
-| Tab 状态层 | `app-store.ts` + `src/shared/tab-session.ts` | `boardViews`（`Record<key, BoardTabState>`，内存，§2.4b）+ `PersistedTabKind` 增 `"board"`——Tab 本体与视图状态进既有持久投影，冷启动/重连恢复 |
+| Tab 状态层 | `app-store.ts` + `src/shared/tab-session.ts` | `boardViews`（`Record<key, BoardTabState>`，内存，§2.4b）+ `TabKind` 与 `PersistedTabKind` 同步增 `"board"`（两处同构五元联合）——Tab 本体与视图状态进持久投影（投影形状需扩字段，见 §2.4b），冷启动/重连恢复 |
 | `BoardView` | `src/renderer/src/components/board-view.tsx` | Tab 内容组件：列表态（筛选 + 主题卡片 + 刷新）/ 详情态（主题头 + 帖子流 + 返回 + 刷新）+ 轮询 + 空错态；卸载时视图状态写回 store，挂载时恢复（§2.4b） |
 | Tab 条接线 | `src/renderer/src/components/workspace.tsx` | **零豁免**（directory 正常过滤）；`displayTabTitle` 固定文案、active 分发渲染加 `board` 分支、Tab 图标 lucide `MessagesSquare` |
 | 引导页磁贴 | `workspace.tsx` GuidePage 磁贴区（Ctrl+1/2/3 同位置，监听即磁贴快捷键体系所在处）+ `ctrl-held.ts` 角标自动继承 | 第四磁贴「留言板」（available 时渲染）+ Ctrl+4 快捷键（仅引导页存活期生效、角标同机制）；**不涉 `shortcuts.ts`**（该文件只有全局分发与设置页清单，磁贴快捷键监听一贯在 GuidePage 内） |
@@ -179,7 +181,9 @@ interface BoardTabState {
 ```
 
 - **保存粒度 = Tab 实例**（`board:<directory>`），存 `boardViews`（内存 Map）+ 并入
-  tab-session 持久投影（对齐 chat 滚动锚先例——会话恢复滚动位置，看板同权）。
+  tab-session 持久投影。注意改动面：chat 滚动锚先例只覆盖**内存态**恢复（滚动位置
+  不进持久投影）——board 并入持久投影需为投影形状**新增字段**（冷启动恢复全链），
+  超出 chat 先例，实施时按新增字段处理，勿按「照抄既有位」估工作量。
 - **恢复时机全覆盖**：切走再切回（组件卸载/重挂载）、切作用域隐藏/恢复、关闭栈
   Ctrl+Shift+T 恢复、冷启动/重连持久恢复——四条路径同一份状态源，无各自解读。
 - **写入时机**：BoardView 卸载（cleanup）时把 `filter/view/滚动位置` 写回 store；
@@ -257,8 +261,9 @@ interface BoardTabState {
 **引导页磁贴**：
 
 - 第四磁贴「留言板」（lucide `MessagesSquare`），**available 时才渲染**——unavailable
-  /unknown 不渲染（最小打扰，对齐移动端 D4「不占 Tab」）；磁贴区从 3 变 2/3 个，布局
-  自适应。
+  /unknown 不渲染（最小打扰，对齐移动端 D4「不占 Tab」）。现有三磁贴恒渲染
+  （terminal/browser 禁用时也渲染按钮，仅角标与快捷键不动作），故磁贴区数量
+  available 时 4 个、否则 3 个，布局自适应。
 - Ctrl+4 快捷键（磁贴体系同款：**监听在 GuidePage 内**，与 Ctrl+1/2/3 同位置——
   `shortcuts.ts` 只有全局分发与设置页清单，不涉及；仅引导页存活期生效、Ctrl 按住
   角标经 `ctrl-held.ts` 模块级单例自动继承、unavailable 同禁用态无效果）。
@@ -332,10 +337,10 @@ interface BoardTabState {
 | D3 | 判别信号 = `type ∈ {"rpc.unavailable", "rpc.method_not_found"}`（400 + `_tag:"RpcError"`） | 承重墙。移动端 §9 勘误实测：两条代码路径（未注册命名空间级拒绝 / 已注册方法级兜底）；与业务 `not_found`、网络失败、401 严格可分。桌面端直接继承最终形态，不重蹈单一信号假设 |
 | D4 | 探测触发点 = doConnect 成功段 + 设置「重新检测」；不做窗口 focus 触发 | N-1 教训：触发点挂连接生命周期。桌面无 resumed 对应物；focus 高频白发探测；「运行中装插件」由显式重探覆盖（引导区块就在那），「运行中卸载」由页内请求收敛（§2.5） |
 | D5 | **激活期间 5s 轮询**（列表 list / 详情 read 全量），与移动端 D3「不轮询」**有意分歧** | 移动端否决轮询的理由（后台/电量成本）在桌面端不成立：看板激活常驻观察是桌面主场景（等 result 帖）；本地 SQLite 毫秒级（插件指南背书）；插件指南本身建议「看板页打开期间每 3~5s 轮询」。实现面：工作区仅渲染激活 Tab → 切走即卸载停表（清理仅 effect cleanup 清 interval）；多实例同刻至多一个渲染，无并发轮询；`document.hidden` 门控后台窗口。等 `rpc.board.updated` 上 SSE 后两端一起升级订阅 |
-| D6 | 插件 RPC 独立 `board-rpc.ts`，不进 `rest-client.ts`；但**复用其纯工具函数**（`basicAuthHeader` / `classifyFetchError`） | rest-client 对齐官方 v2 spec（pin 审计基线），审计面 = 端点与契约形状，插件私约混入破坏审计口径（移动端 D11 同款）；纯工具函数不承载契约，复用反消重复（含非 Latin1 密码编码坑） |
+| D6 | 插件 RPC 独立 `board-rpc.ts`，不进 `rest-client.ts`；但**复用其纯工具函数**（`basicAuthHeader` / `classifyFetchError`；前者现模块私有，实施时加导出） | rest-client 对齐官方 v2 spec（pin 审计基线），审计面 = 端点与契约形状，插件私约混入破坏审计口径（移动端 D11 同款）；纯工具函数不承载契约，复用反消重复（含非 Latin1 密码编码坑） |
 | D7 | 帖子 markdown 用共享 `Markdown` 组件默认管线，不接 `ob-file` autolink | 跨项目路径语义不成立（移动端 D9 同款）；streamdown 默认管线对 board 是零定制消费方，第三消费方零改动 |
 | D8 | 单 Tab 内两级视图（列表 ↔ 详情），详情不开新 Tab | diff「单 Tab + 页内切换」idiom；详情视图状态由 §2.4b 保存（初版「多 Tab 才能保状态」的前提已被推翻——单实例保存即可） |
-| D9 | **视图状态保存**（推翻初版「不保存」）：筛选值/列表滚动/详情 topicID/详情滚动，实例级存 `boardViews` + tab-session 持久投影，切 Tab/切作用域/关闭栈/重启四路径同源恢复 | 用户裁定 2027-01-02：board 是列表+详情二合一 Tab，这些状态有保存价值——「关闭恢复还是切工作区都不保存」不可接受。对齐 chat 滚动锚先例（会话恢复滚动，看板同权） |
+| D9 | **视图状态保存**（推翻初版「不保存」）：筛选值/列表滚动/详情 topicID/详情滚动，实例级存 `boardViews` + tab-session 持久投影，切 Tab/切作用域/关闭栈/重启四路径同源恢复 | 用户裁定 2027-01-02：board 是列表+详情二合一 Tab，这些状态有保存价值——「关闭恢复还是切工作区都不保存」不可接受。chat 滚动锚先例仅覆盖内存恢复；持久投影扩字段超出该先例（改动面注记见 §2.4b） |
 | D10 | 可用性缓存 `Record<生效baseUrl>` 内存不持久化 | 卸载插件后残留死磁贴的代价 > 每连接一发探测的成本（移动端 D10 同款）；键不含凭证字段。注意与 D9 区分：**可用性**是环境态（探测即得，持久化有害），**视图状态**是用户态（重建成本高，持久化有益） |
 | D11 | 运行中插件缺失**不自动关 Tab**：实例内容切「缺失态」（错误原因 + 安装引导文案 + GitHub 按钮 + 重新检测，原地恢复） | 插件消失是环境变化不是用户动作——关 Tab 丢弃用户上下文（正在看的主题/滚动位置）且不可预期；缺失态 Tab 是最好的引导面（语义对齐移动端介绍页）；重探 available 原地复活，体验连续（用户裁定 2027-01-02，推翻初版「关闭全部实例」收敛） |
 
@@ -452,3 +457,17 @@ Tab；Tab 内容改为错误原因提示 + 安装引导文案 + 「打开 GitHub
 
 与 §6.2 的联动：缺失态叠加在普通作用域 Tab 上自洽——Tab 保留则作用域归属/记忆/
 持久化语义全部不变；恢复后视图状态命中 §2.4b，无额外状态分支。
+
+### 6.4 提交后复核（2027-01-02，reviewer 子会话，审查分支相对 main 三提交）
+
+总评：**可合入**。核心机制逐项对照代码现状验证准确（信封契约、激活 Tab 单渲染、
+closeTab directory 采样、managed 生效地址、代际守卫、磁贴监听归属、指南轮询原文），
+两轮用户裁定修订逻辑自洽且正确消解首轮阻塞项。2 个非阻塞事实性偏差 + 2 个 nit，
+全部修复：
+
+| # | 位置 | 优先级 | 问题与修复 |
+|---|---|---|---|
+| 1 | §2.1 第 3 点、§2.2、D6 | 🟡 非阻塞 | `basicAuthHeader` 现为 rest-client 模块私有（无 `export`），照文档直接复用会编译失败。修复：三处补「实施时先加导出」注记（`classifyFetchError` 已导出，注明） |
+| 2 | §2.6 磁贴段 | 🟡 非阻塞 | 「磁贴区从 3 变 2/3 个」数字错误——现有三磁贴恒渲染（terminal/browser 禁用也渲染按钮）。修复：改「available 时 4 个、否则 3 个」 |
+| 3 | §2.2 Tab 状态层行 | nit | 只点名 `PersistedTabKind` 未提 `TabKind`（同构五元联合，两处都要扩）。修复：补齐并注明同构 |
+| 4 | §2.4b、D9 | nit | 「对齐 chat 滚动锚先例」低估改动面——chat 滚动锚是纯内存态，不进持久投影；board 并入持久投影 = 投影形状新增字段。修复：两处补改动面注记（超出 chat 先例，按新增字段处理） |
